@@ -288,6 +288,7 @@ def run_continual_experiment(
     metadata: dict[str, Any] | None = None,
     evaluation_batch_sizes: tuple[int, ...] | None = None,
     evaluation_count_observer: Callable[[dict[str, int | str]], None] | None = None,
+    batch_evidence_observer: Callable[[dict[str, Any]], None] | None = None,
 ) -> ContinualRunResult:
     """Train once and optionally evaluate each checkpoint at several batch sizes.
 
@@ -340,6 +341,18 @@ def run_continual_experiment(
     max_gradient_norm_by_task: list[float] = []
     max_parameter_abs_by_task: list[float] = []
     global_step = 0
+
+    def batch_kwargs(phase: str, stage: int, task_id: int, epoch: int,
+                     size: int, classes: tuple[int, ...] | None) -> dict[str, Any]:
+        if batch_evidence_observer is None:
+            return {}
+        def observe(record: dict[str, Any]) -> None:
+            batch_evidence_observer({
+                **record, "phase": phase, "stage": stage, "task_id": task_id,
+                "epoch": epoch, "global_step": global_step, "batch_size": size,
+                "allowed_classes": None if classes is None else list(classes),
+            })
+        return {"batch_observer": observe}
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
@@ -367,6 +380,8 @@ def run_continual_experiment(
                 batch_size=config.batch_size,
                 shuffle=True,
                 seed=config.seed + stage * 10007 + epoch,
+                **batch_kwargs("train", stage, task.task_id, epoch+1,
+                               config.batch_size, allowed_classes),
             )
             for batch_index, (x, y) in enumerate(batches):
                 x, y = x.to(device), y.to(device)
@@ -519,6 +534,8 @@ def run_continual_experiment(
                             epoch=epoch,
                             global_step=global_step,
                         ),
+                        **batch_kwargs("epoch", stage, task.task_id, epoch+1,
+                                       batch_size, allowed_classes),
                     )
                     _observe_evaluation_count(
                         evaluation_count_observer, curve_eval,
@@ -591,6 +608,8 @@ def run_continual_experiment(
                         task_id=stream[eval_task_index].task_id,
                         global_step=global_step,
                     ),
+                    **batch_kwargs("stage", stage, stream[eval_task_index].task_id, 0,
+                                   batch_size, allowed_classes),
                 )
                 _observe_evaluation_count(
                     evaluation_count_observer, result,

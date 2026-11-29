@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any, Callable
 
 import torch
 import torch.nn.functional as F
@@ -38,6 +39,7 @@ def evaluate_task(
     device: torch.device | str = "cpu",
     allowed_classes: tuple[int, ...] | list[int] | None = None,
     numerical_context: NumericalContext | None = None,
+    batch_observer: Callable[[dict[str, Any]], None] | None = None,
 ) -> TaskEvaluation:
     model.eval()
     total_loss = 0.0
@@ -52,6 +54,7 @@ def evaluate_task(
             batch_size=batch_size,
             shuffle=False,
             seed=0,
+            **({"batch_observer": batch_observer} if batch_observer is not None else {}),
         )
     ):
         context = NumericalContext(
