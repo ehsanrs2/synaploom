@@ -9,6 +9,20 @@ from synaploom.protocols.h1a import H1A_CLASS_ORDER
 from synaploom.research import m13b_d1a_artifact_admission as q
 
 
+@pytest.fixture(autouse=True)
+def isolated_allowlist_for_fixture():
+    # Torch itself may register additional globals on import. The future
+    # dedicated single-purpose data worker must explicitly clear them before
+    # admission. Restore the shared pytest process after each test.
+    saved=torch.serialization.get_safe_globals()
+    torch.serialization.clear_safe_globals()
+    try:
+        yield
+    finally:
+        torch.serialization.clear_safe_globals()
+        torch.serialization.add_safe_globals(saved)
+
+
 def bundle():
     result={"metadata":{"dataset":"CIFAR100",
                         "feature_extractor":"torchvision.resnet18",
