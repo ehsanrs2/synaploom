@@ -1,0 +1,142 @@
+from hashlib import sha256
+import io
+
+import pytest
+import torch
+
+from synaploom.data.streams import tensor_content_sha256
+from synaploom.protocols.h1a import H1A_CLASS_ORDER
+from synaploom.research import m13b_d1a_artifact_admission as q
+
+
+def bundle():
+    result={"metadata":{"dataset":"CIFAR100",
+                        "feature_extractor":"torchvision.resnet18",
+                        "weights":"IMAGENET1K_V1","feature_dim":3,
+                        "train_examples":200,"eval_examples":100}}
+    for split,n in (("train",200),("eval",100)):
+        ids=torch.arange(n,dtype=torch.long)
+        y=(37*ids+1)%100
+        x=torch.stack((ids.float(),y.float(),torch.ones(n)),dim=1)
+        result[split+"_features"]=x
+        result[split+"_targets"]=y
+    return result
+
+
+def write_bundle(path, value):
+    torch.save(value,path)
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def test_pinned_load_and_exact_original_row_binding(tmp_path):
+    p=tmp_path/"generated.pt"
+    h=write_bundle(p,bundle())
+    loaded=q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    stream,manifest=q.validate_and_bind_bundle(
+        loaded,feature_dim=3,train_per_class=2,eval_per_class=1)
+    assert len(stream)==10
+    for stage,task in enumerate(stream):
+        classes=H1A_CLASS_ORDER[stage*10:(stage+1)*10]
+        assert task.classes==classes
+        for split in ("train","eval"):
+            ids=[i for i,y in enumerate(loaded[split+"_targets"].tolist()) if y in classes]
+            row=manifest["tasks"][stage][split]
+            assert row["original_ids"]==ids
+            assert row["features_sha256"]==tensor_content_sha256(
+                loaded[split+"_features"][ids])
+            assert row["labels_sha256"]==tensor_content_sha256(
+                loaded[split+"_targets"][ids])
+    assert manifest["record_sha256"]==q._digest(
+        {k:v for k,v in manifest.items() if k!="record_sha256"})
+
+
+def test_wrong_hash_never_invokes_deserializer(tmp_path,monkeypatch):
+    p=tmp_path/"generated.pt"
+    write_bundle(p,bundle())
+    monkeypatch.setattr(torch,"load",lambda *a,**kw:pytest.fail("unverified load"))
+    with pytest.raises(ValueError,match="SHA-256"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256="0"*64)
+
+
+def test_exact_snapshot_not_reopened_after_hash(tmp_path,monkeypatch):
+    p=tmp_path/"generated.pt"
+    h=write_bundle(p,bundle())
+    original=torch.load
+    def load_snapshot(source,**kwargs):
+        p.write_bytes(b"replaced after verification")
+        assert isinstance(source,io.BytesIO)
+        assert kwargs=={"map_location":"cpu","weights_only":True}
+        assert sha256(source.getvalue()).hexdigest()==h
+        return original(source,**kwargs)
+    monkeypatch.setattr(torch,"load",load_snapshot)
+    loaded=q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    assert loaded["train_features"].shape==(200,3)
+
+
+class UnsupportedFixture:
+    pass
+
+
+def test_restricted_loader_never_falls_back(tmp_path,monkeypatch):
+    p=tmp_path/"unsupported.pt"
+    h=write_bundle(p,{"unsupported":UnsupportedFixture()})
+    original=torch.load
+    calls=[]
+    def record(*a,**kw):
+        calls.append(kw.get("weights_only"))
+        return original(*a,**kw)
+    monkeypatch.setattr(torch,"load",record)
+    with pytest.raises(Exception):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    assert calls==[True]
+
+
+def test_symlink_and_size_limit(tmp_path,monkeypatch):
+    p=tmp_path/"generated.pt"
+    h=write_bundle(p,bundle())
+    link=tmp_path/"link.pt"
+    link.symlink_to(p)
+    with pytest.raises(OSError):
+        q.read_pinned_tensor_snapshot(link,expected_sha256=h)
+    monkeypatch.setattr(q,"MAX_BYTES",16)
+    with pytest.raises(ValueError,match="bounded"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+
+
+@pytest.mark.parametrize("damage",["dtype","label_dtype","nan","class","count","metadata","extra"])
+def test_invalid_bundle_rejected(damage):
+    b=bundle()
+    if damage=="dtype":
+        b["train_features"]=b["train_features"].double()
+    elif damage=="label_dtype":
+        b["train_targets"]=b["train_targets"].float()
+    elif damage=="nan":
+        b["eval_features"][0,0]=float("nan")
+    elif damage=="class":
+        b["eval_targets"][0]=100
+    elif damage=="count":
+        b["train_targets"][0]=b["train_targets"][1]
+    elif damage=="metadata":
+        b["metadata"]["weights"]="OTHER"
+    else:
+        b["unexpected"]=None
+    with pytest.raises(ValueError):
+        q.validate_and_bind_bundle(b,feature_dim=3,train_per_class=2,eval_per_class=1)
+
+
+def test_fullwidth_cpu_model_identity_and_fixed_mask():
+    before=torch.get_rng_state().clone()
+    result=q.fullwidth_model_candidate()
+    assert torch.equal(before,torch.get_rng_state())
+    assert result["protocol"]["feature_dim"]==512
+    assert result["protocol"]["d_model"]==128
+    assert result["protocol"]["d_hidden"]==256
+    assert result["mask_seed"]==20261026
+    assert len(result["fullwidth_mask_sha256_candidate"])==64
+    ledger=result["resource_ledger"]
+    assert ledger["total_allocated_trainable"]==1172226
+    assert ledger["target_synaploom_total_trainable"]==1172196
+    assert result["actual_optimizer_steps"]==0
+    assert not result["protected_bundle_read"]
+    assert not result["independent_attestation"]
+    assert not result["science_executable"]
