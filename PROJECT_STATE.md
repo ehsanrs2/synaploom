@@ -432,3 +432,10 @@ The repository, not chat history, is the source of truth.
 - Full-width CPU candidate and mask consistency check across engineering initializations, analytical resource gates, model-only source/runtime identity report and CI artifact retention. Tests authored, exact-head CI pending. See docs/research/m13b_external_baselines/D1A_ARTIFACT_ADMISSION_AND_MODEL_IDENTITY_V1.md.
 - Remaining closeout: owner-host seed exclusion/runtime audit, separately authorized trusted protected-artifact admission without training or scores, externally held source/mask/data pins, real worker and independent lifecycle/custody/watchdog composition, overhead/30h feasibility review, final freeze and separate GPU GO. Do not equate synthetic admission or CPU mask construction with science readiness.
 - Status: OWNER_NUMERIC_DESIGN_APPROVED / RUNNER_PHASE5_ARTIFACT_ADMISSION_IMPLEMENTED_AWAITING_CI / SCIENCE_GPU_NO_GO.
+
+## 2026-11-29 — D1-A owner-host admission closeout
+
+- PR #69 merged at e30ed8186be53f286f4962feccf9fb01c3951287; exact PR-head CI #46239965269 SUCCESS. Model identity artifact existence confirmed, not independently authenticated.
+- Prepared manual CPU-only owner-host admission collector (experiments/scripts/m13b_d1a_owner_host_admission.py). Separate host-only mode records full-width model/mask, exact checkout/source inventory, lock/runtime and proposed seed range without opening data. Separate data-only mode requires explicit operator assertion of owner authorization and fixed artifact SHA; emits only membership digests/counts, no training or scores. CI validation of host-only mode and missing approval rejection pending.
+- See docs/research/m13b_external_baselines/D1A_OWNER_HOST_ADMISSION_CLOSEOUT_V1.md. Next concrete dependency is the owner-host report and separately authorized data admission, historical seed exclusion inventory, actual worker composition and independent witness/lifecycle/budget qualification. Prior D4 timing omits new instrumentation. No real GPU or protected bundle access, seed draw or final freeze.
+- Status: HOST_COLLECTOR_PREPARED / OWNER_HOST_EVIDENCE_PENDING / SCIENCE_GPU_NO_GO. Approved D1/D3/D4 design unchanged.

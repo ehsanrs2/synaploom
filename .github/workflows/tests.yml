@@ -76,3 +76,26 @@ jobs:
           name: m13b-d1a-model-identity
           path: /tmp/m13b-d1a-model-identity.json
           if-no-files-found: error
+
+      - name: Validate owner host-only admission evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync python experiments/scripts/m13b_d1a_owner_host_admission.py \
+            --host-only --expected-commit "$(git rev-parse HEAD)" \
+            --output /tmp/m13b-d1a-owner-host.json
+          uv run --no-sync python -c 'import json; d=json.load(open("/tmp/m13b-d1a-owner-host.json")); assert d["mode"]=="HOST_ONLY" and not d["science_executable"] and not d["gpu_authorized"] and not d["evidence"]["protected_artifact_opened"] and d["actual_optimizer_steps"]==0 and not d["runtime"]["cuda_initialized"]'
+          if uv run --no-sync python experiments/scripts/m13b_d1a_owner_host_admission.py \
+            --data-admission-only --feature /tmp/never-opened.pt \
+            --expected-commit "$(git rev-parse HEAD)" --output /tmp/forbidden-data.json; then
+            echo "Missing approval flag was not rejected" >&2
+            exit 1
+          fi
+          test ! -e /tmp/forbidden-data.json
+
+      - name: Retain host-only admission evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: m13b-d1a-owner-host-cpu
+          path: /tmp/m13b-d1a-owner-host.json
+          if-no-files-found: error
