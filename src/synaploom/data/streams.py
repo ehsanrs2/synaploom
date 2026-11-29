@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterator, Sequence
+from hashlib import sha256
+import json
+from typing import Any, Callable, Iterator, Sequence
 
 import torch
 from torch import Tensor
@@ -62,6 +64,17 @@ class ContinualStream(Sequence[TensorTask]):
         return len({label for task in self._tasks for label in task.classes})
 
 
+def tensor_content_sha256(tensor: Tensor) -> str:
+    """Hash exact strided tensor bytes, dtype and shape; no numeric conversion."""
+    if tensor.layout != torch.strided:
+        raise ValueError("batch evidence requires strided tensors")
+    value = tensor.detach().to(device="cpu").contiguous()
+    header = json.dumps({"dtype": str(value.dtype), "shape": list(value.shape)},
+                        sort_keys=True, separators=(",", ":")).encode("ascii")
+    return sha256(header + b"\0" +
+                  value.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
+
+
 def iter_tensor_batches(
     x: Tensor,
     y: Tensor,
@@ -69,6 +82,7 @@ def iter_tensor_batches(
     batch_size: int,
     shuffle: bool,
     seed: int,
+    batch_observer: Callable[[dict[str, Any]], None] | None = None,
 ) -> Iterator[tuple[Tensor, Tensor]]:
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
@@ -80,4 +94,11 @@ def iter_tensor_batches(
     order = torch.randperm(n, generator=generator) if shuffle else torch.arange(n)
     for start in range(0, n, batch_size):
         ids = order[start : start + batch_size]
-        yield x.index_select(0, ids), y.index_select(0, ids)
+        batch_x, batch_y = x.index_select(0, ids), y.index_select(0, ids)
+        if batch_observer is not None:
+            # Fresh primitive evidence only. ids are actual task-local indices,
+            # not original bundle indices; a separate manifest must bind them.
+            batch_observer({"indices": ids.tolist(),
+                            "features_sha256": tensor_content_sha256(batch_x),
+                            "labels_sha256": tensor_content_sha256(batch_y)})
+        yield batch_x, batch_y
