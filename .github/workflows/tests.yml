@@ -57,14 +57,14 @@ jobs:
             uv run --no-sync python experiments/scripts/m1_1_smoke.py
             uv run --no-sync python experiments/scripts/m1_2_synthetic_smoke.py
             uv run --no-sync python experiments/scripts/m1_3_protocol_smoke.py
-          } 2>&1 | tee ci-validation.log
+          } 2>&1 | tee "$RUNNER_TEMP/ci-validation.log"
 
       - name: Upload validation log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ci-validation-log
-          path: ci-validation.log
+          path: ${{ runner.temp }}/ci-validation.log
           if-no-files-found: ignore
 
       - name: Record D1-A full-width CPU model identity
@@ -81,6 +81,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git status --porcelain --untracked-files=normal
+          test -z "$(git status --porcelain --untracked-files=normal)"
           uv run --no-sync python experiments/scripts/m13b_d1a_owner_host_admission.py \
             --host-only --expected-commit "$(git rev-parse HEAD)" \
             --output /tmp/m13b-d1a-owner-host.json
