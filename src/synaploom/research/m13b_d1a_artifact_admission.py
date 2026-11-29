@@ -51,6 +51,8 @@ def read_pinned_tensor_snapshot(path: Path, *, expected_sha256: str) -> dict[str
         raise ValueError("artifact size changed or exceeds limit")
     if sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("artifact SHA-256 mismatch before deserialization")
+    if torch.serialization.get_safe_globals():
+        raise ValueError("unexpected custom safe globals; use a clean isolated worker")
     value = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     if type(value) is not dict:
         raise ValueError("expected a plain tensor bundle dictionary")
@@ -111,7 +113,8 @@ def validate_and_bind_bundle(bundle: dict[str, Any], *, feature_dim: int,
             if ids.tolist()!=reference:
                 raise ValueError("original-row mapping mismatch")
             bx,by=x[mask],y[mask]
-            if not torch.equal(bx,x.index_select(0,ids)) or not torch.equal(by,y.index_select(0,ids)):
+            if (tensor_content_sha256(bx)!=tensor_content_sha256(x.index_select(0,ids))
+                    or tensor_content_sha256(by)!=tensor_content_sha256(y.index_select(0,ids))):
                 raise ValueError("task byte membership mismatch")
             entry[split]={"original_ids":reference,
                           "features_sha256":tensor_content_sha256(bx),
@@ -165,3 +168,24 @@ def fullwidth_model_candidate() -> dict[str, Any]:
             "torch_version":str(torch.__version__),
             "actual_gpu_compute_equal":False,"independent_attestation":False,
             "protected_bundle_read":False,"actual_optimizer_steps":0}
+
+
+def admit_frozen_bundle(path: Path, *, expected_row_manifest_sha256: str,
+                        ) -> tuple[ContinualStream, dict[str, Any]]:
+    """Future worker data gate; call only after separate owner data authorization.
+
+    The known historical feature digest is fixed, not a caller option.
+    The independent row-manifest pin is mandatory. This function is not a
+    permission check and does not authorize opening the protected artifact.
+    No CLI or worker invokes it yet. Tests use artificial snapshots only.
+    """
+    if (type(expected_row_manifest_sha256) is not str
+            or len(expected_row_manifest_sha256)!=64
+            or any(c not in "0123456789abcdef" for c in expected_row_manifest_sha256)):
+        raise ValueError("missing detached original-row manifest pin")
+    bundle=read_pinned_tensor_snapshot(path,expected_sha256=H1A2_FEATURE_SHA256)
+    stream,manifest=validate_and_bind_bundle(
+        bundle,feature_dim=512,train_per_class=500,eval_per_class=100)
+    if manifest["record_sha256"]!=expected_row_manifest_sha256:
+        raise ValueError("detached row manifest mismatch")
+    return stream,manifest
