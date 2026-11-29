@@ -50,8 +50,15 @@ def checkout(expected_commit: str) -> dict:
             location = getattr(module, "__file__", None)
             if location is None or not Path(location).resolve().is_relative_to(source_root):
                 raise ValueError("unexpected SynapLoom runtime import location")
+    inventory = source_inventory()
+    tracked = subprocess.check_output(
+        ["git","-C",str(ROOT),"ls-tree","-r","--name-only","-z",
+         expected_commit,"--","src/synaploom"]).decode("utf-8").split("\0")
+    expected = {p.removeprefix("src/synaploom/") for p in tracked if p.endswith(".py")}
+    if set(inventory)!=expected or any((source_root/p).is_symlink() for p in expected):
+        raise ValueError("Python source inventory differs from tracked tree")
     return {"commit": expected_commit, "tree": git("rev-parse", "HEAD^{tree}"),
-            "source_py_inventory": source_inventory(),
+            "source_py_inventory": inventory,
             "uv_lock_sha256": sha256((ROOT/"uv.lock").read_bytes()).hexdigest()}
 
 
