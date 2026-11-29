@@ -116,6 +116,7 @@ class _Witness:
         self.mask_digest = mask_digest
         self.steps = self.mask_passes = self.train_batches = self.eval_batches = 0
         self.eval_calls = 0
+        self.stage_counts, self.epoch_counts = {}, {}
         self.pending_train = False
         self.events = self._expected()
         self.head = sha256(b"synaploom/m13b/d1a/live-cpu/v1\0").hexdigest()
@@ -194,7 +195,7 @@ class _Witness:
         phase,s,t,e,step = expected
         correct = record.get("correct")
         if (type(correct) is not int or not 0<=correct<=1000
-                or self.steps != step
+                or self.steps != step or self.eval_batches != (self.eval_calls+1)*4
                 or _canonical(record) != _canonical({
                     "phase":phase,"stage":s,"task_id":t,"task_index":t,
                     "epoch":e,"global_step":step,"batch_size":256,
@@ -202,13 +203,23 @@ class _Witness:
             raise ValueError("exact evaluation count event mismatch")
         self.count_head = _digest({"prior":self.count_head,"event":record})
         self.eval_calls += 1
+        if phase == "epoch":
+            self.epoch_counts[(s,e)] = correct
+        else:
+            self.stage_counts[(s,t)] = correct
 
-    def finish(self):
+    def finish(self, result):
         if (self.pending_train or self.steps != STEPS or self.train_batches != STEPS
                 or self.eval_batches != EVAL_BATCHES or self.eval_calls != EVAL_CALLS
                 or next(self.events,None) is not None or next(self.counts,None) is not None
                 or self.mask_passes != (STEPS if self.mask_digest is not None else 0)):
             raise ValueError("incomplete actual training/evaluation evidence")
+        for (s,t), count in self.stage_counts.items():
+            if abs(float(result.accuracy_matrix[s,t])-count/1000) > 1e-7:
+                raise ValueError("stage count disagrees with actual result matrix")
+        for (s,e), count in self.epoch_counts.items():
+            if result.current_task_learning_curves[s][e-1]["accuracy"] != count/1000:
+                raise ValueError("epoch count disagrees with actual learning curve")
 
 
 def run_generated_fullshape_cpu(arm: str, *, expected_source: dict[str,str] | None = None):
@@ -250,7 +261,7 @@ def run_generated_fullshape_cpu(arm: str, *, expected_source: dict[str,str] | No
                     config=proto.continual_config(seed=SEED,device="cpu"),
                     batch_evidence_observer=witness.batch,
                     evaluation_count_observer=witness.count)
-                witness.finish()
+                witness.finish(result)
                 if result.global_steps != witness.steps:
                     raise ValueError("runner and actual optimizer count disagree")
                 if arm == ARMS[0]:
