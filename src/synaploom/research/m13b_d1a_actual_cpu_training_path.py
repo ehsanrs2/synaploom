@@ -1,0 +1,290 @@
+"""Actual full-shape CPU training-path qualification, generated data only.
+
+Uses the real H1a progressive builder, fixed sparse builder, optimizer,
+continual trainer and evaluator. Reduced feature/model width; no science data,
+scientific seed draw, protected evaluation, GPU execution or science verdict.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from synaploom.data.streams import ContinualStream, TensorTask, tensor_content_sha256
+from synaploom.protocols.h1a import H1A_CLASS_ORDER, build_h1a_variant
+from synaploom.protocols.h1a2 import h1a2_protocol
+from synaploom.research.fixed_sparse_baseline import (
+    build_h1a_fixed_sparse_feasibility, install_fixed_mask_guard,
+)
+from synaploom.research.m13b_d2_live_cpu_runner_probe import _preserve_cpu_rng
+from synaploom.training.continual import run_continual_experiment
+from synaploom.training.state_digest import model_state_sha256
+
+KIND = "M13B_D1A_ACTUAL_CPU_TRAINING_PATH_V1"
+SEED = 13
+MASK_SEED = 20261026
+ARMS = ("progressive_reserve", "fixed_sparse_mlp")
+STEPS = 8000
+EVAL_CALLS = 255
+EVAL_BATCHES = 1020
+# This range audit is prospective, NOT a completed exclusion audit or a draw.
+SEED_MIN = 1_000_000
+SEED_MAX = 2**32-1-100_000
+MAX_OFFSET = 9*10007+19
+
+
+def _canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode("ascii")
+
+
+def _digest(value: Any) -> str:
+    return sha256(_canonical(value)).hexdigest()
+
+
+def source_inventory() -> dict[str, str]:
+    """Local Python source byte inventory, not authenticated import provenance."""
+    root = Path(__file__).resolve().parents[1]
+    return {str(p.relative_to(root)): sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*.py")) if p.is_file()}
+
+
+def seed_range_audit() -> dict[str, Any]:
+    """Check current formula headroom for NumPy uint32 and CPU sampler."""
+    if SEED_MAX+MAX_OFFSET > 2**32-1:
+        raise ValueError("prospective seed range overflows uint32")
+    return {"minimum_proposed": SEED_MIN, "maximum_proposed": SEED_MAX,
+            "largest_current_epoch_offset": MAX_OFFSET,
+            "maximum_derived_seed": SEED_MAX+MAX_OFFSET,
+            "historical_exclusion_audit_complete": False,
+            "independent_sampling_performed": False,
+            "deterministic_cuda_mapping_qualified": False}
+
+
+def _generated_partition(n: int, split: int) -> tuple[torch.Tensor, torch.Tensor]:
+    # Rows interleave classes. Distinct original-row bytes, no external input.
+    ids = torch.arange(n, dtype=torch.int64)
+    labels = (ids*37+split) % 100
+    features = torch.stack((ids.float()/n, labels.float()/100,
+                            torch.full((n,), float(split)),
+                            *[(ids % k).float()/k for k in (3,5,7,11,13)]), dim=1)
+    return features, labels
+
+
+def _stream() -> tuple[ContinualStream, dict[str, Any], dict[str, tuple[torch.Tensor, torch.Tensor]]]:
+    parts = {"train": _generated_partition(50_000, 1),
+             "eval": _generated_partition(10_000, 2)}
+    tasks, manifest = [], {"kind": KIND, "partitions": {}, "tasks": []}
+    for split, (x, y) in parts.items():
+        manifest["partitions"][split] = {
+            "features_sha256": tensor_content_sha256(x),
+            "labels_sha256": tensor_content_sha256(y)}
+    for stage in range(10):
+        classes = tuple(H1A_CLASS_ORDER[stage*10:(stage+1)*10])
+        tensors, entry = {}, {"task_id": stage, "classes": list(classes)}
+        for split, (x, y) in parts.items():
+            mask = torch.zeros_like(y, dtype=torch.bool)
+            for c in classes:
+                mask |= y == c
+            # Same task-local order as the existing split-feature loader.
+            source_ids = torch.nonzero(mask, as_tuple=False).flatten().tolist()
+            # Independent Python membership construction.
+            expected = [i for i, label in enumerate(y.tolist()) if label in classes]
+            if source_ids != expected or len(expected) != (5000 if split=="train" else 1000):
+                raise ValueError("original-row mapping mismatch")
+            tensors[split+"_x"], tensors[split+"_y"] = x[mask], y[mask]
+            entry[split+"_original_ids"] = source_ids
+        tasks.append(TensorTask(task_id=stage, classes=classes, **tensors))
+        manifest["tasks"].append(entry)
+    for split in parts:
+        ids = [i for task in manifest["tasks"] for i in task[split+"_original_ids"]]
+        if sorted(ids) != list(range(len(parts[split][1]))):
+            raise ValueError("original-row membership not an exact partition")
+    return ContinualStream(tasks), manifest, parts
+
+
+class _Witness:
+    """Trusted in-process observer, independent schedule and source-row reference."""
+
+    def __init__(self, manifest, parts, arm, model, optimizer, mask_digest):
+        self.manifest, self.parts = manifest, parts
+        self.arm, self.model, self.optimizer = arm, model, optimizer
+        self.mask_digest = mask_digest
+        self.steps = self.mask_passes = self.train_batches = self.eval_batches = 0
+        self.eval_calls = 0
+        self.pending_train = False
+        self.events = self._expected()
+        self.head = sha256(b"synaploom/m13b/d1a/live-cpu/v1\0").hexdigest()
+        self.count_head = sha256(b"synaploom/m13b/d1a/live-counts/v1\0").hexdigest()
+        self.counts = self._expected_counts()
+
+    def _expected(self):
+        for s in range(10):
+            allowed = sorted(H1A_CLASS_ORDER[:(s+1)*10])
+            for epoch in range(1,21):
+                step = (s*20+epoch-1)*40
+                generator = torch.Generator(device="cpu")
+                generator.manual_seed(SEED+s*10007+epoch-1)
+                ids = torch.randperm(5000, generator=generator).tolist()
+                for b in range(40):
+                    yield ("train", s, s, epoch, step+b, 128, allowed,
+                           b, ids[b*128:(b+1)*128])
+                for b in range(4):
+                    yield ("epoch", s, s, epoch, step+40, 256, allowed,
+                           b, list(range(b*256,min((b+1)*256,1000))))
+            for t in range(s+1):
+                for b in range(4):
+                    yield ("stage", s, t, 0, (s+1)*800, 256, allowed,
+                           b, list(range(b*256,min((b+1)*256,1000))))
+
+    def _expected_counts(self):
+        for s in range(10):
+            for e in range(1,21):
+                yield ("epoch", s, s, e, (s*20+e)*40)
+            for t in range(s+1):
+                yield ("stage", s, t, 0, (s+1)*800)
+
+    def batch(self, actual):
+        if self.pending_train:
+            raise ValueError("next batch arrived before actual optimizer post-hook")
+        expected = next(self.events, None)
+        if expected is None:
+            raise ValueError("unexpected extra batch")
+        phase,s,t,e,step,size,allowed,b,ids = expected
+        split = "train" if phase=="train" else "eval"
+        original_ids = [self.manifest["tasks"][t][split+"_original_ids"][i] for i in ids]
+        x,y = self.parts[split]
+        indices = torch.tensor(original_ids, dtype=torch.long)
+        # Compare actual iterator bytes against independent ORIGINAL partition gather.
+        ref = {"phase":phase,"stage":s,"task_id":t,"epoch":e,
+               "global_step":step,"batch_size":size,"allowed_classes":allowed,
+               "batch_index":b,"indices":ids,
+               "features_sha256":tensor_content_sha256(x.index_select(0,indices)),
+               "labels_sha256":tensor_content_sha256(y.index_select(0,indices))}
+        if _canonical(actual) != _canonical(ref) or self.steps != step:
+            raise ValueError("actual batch, row bytes, label, order, or optimizer count mismatch")
+        self.head = _digest({"prior":self.head,"event":actual,"original_ids":original_ids})
+        if phase=="train":
+            self.train_batches += 1
+            self.pending_train = True
+        else:
+            self.eval_batches += 1
+
+    def post_step(self, opt, args, kwargs):
+        if opt is not self.optimizer or not self.pending_train:
+            raise ValueError("unexpected actual optimizer post-hook")
+        # Fixed mask guard is installed BEFORE this observer; independently
+        # validate the declared mask identity and inactive weights/momentum.
+        if self.mask_digest is not None:
+            self.model.assert_masks(opt)
+            if self.model.mask_digest() != self.mask_digest:
+                raise ValueError("fixed mask identity drift")
+            self.mask_passes += 1
+        self.steps += 1
+        self.pending_train = False
+
+    def count(self, record):
+        expected = next(self.counts, None)
+        if expected is None:
+            raise ValueError("extra evaluation count")
+        phase,s,t,e,step = expected
+        correct = record.get("correct")
+        if (type(correct) is not int or not 0<=correct<=1000
+                or self.steps != step
+                or _canonical(record) != _canonical({
+                    "phase":phase,"stage":s,"task_id":t,"task_index":t,
+                    "epoch":e,"global_step":step,"batch_size":256,
+                    "examples":1000,"correct":correct})):
+            raise ValueError("exact evaluation count event mismatch")
+        self.count_head = _digest({"prior":self.count_head,"event":record})
+        self.eval_calls += 1
+
+    def finish(self):
+        if (self.pending_train or self.steps != STEPS or self.train_batches != STEPS
+                or self.eval_batches != EVAL_BATCHES or self.eval_calls != EVAL_CALLS
+                or next(self.events,None) is not None or next(self.counts,None) is not None
+                or self.mask_passes != (STEPS if self.mask_digest is not None else 0)):
+            raise ValueError("incomplete actual training/evaluation evidence")
+
+
+def run_generated_fullshape_cpu(arm: str, *, expected_source: dict[str,str] | None = None):
+    """Fixed artificial stream, engineering seed 13, one CPU arm per call.
+
+    No caller-controlled data, model dimensions, device, seed or training command.
+    Local source pins are only equality checks, not independent signatures.
+    """
+    if arm not in ARMS:
+        raise ValueError("unknown CPU qualification arm")
+    before = source_inventory()
+    if expected_source is not None and before != expected_source:
+        raise ValueError("local source inventory pin mismatch")
+    seed_range_audit()
+    previous_threads = torch.get_num_threads()
+    with _preserve_cpu_rng():
+        torch.set_num_threads(1)
+        try:
+            stream, manifest, parts = _stream()
+            proto = replace(h1a2_protocol(), feature_dim=8, d_model=8, d_hidden=12)
+            mask = None
+            guard = None
+            if arm == ARMS[0]:
+                model,opt,engine,_ = build_h1a_variant(
+                    arm, stream=stream, seed=SEED, protocol=proto)
+            else:
+                model, ledger = build_h1a_fixed_sparse_feasibility(
+                    proto, seed=SEED, mask_seed=MASK_SEED)
+                opt = torch.optim.SGD(model.parameters(), lr=proto.learning_rate,
+                    momentum=proto.momentum, weight_decay=proto.weight_decay)
+                guard = install_fixed_mask_guard(model,opt)
+                mask,engine = ledger.mask_sha256,None
+            start_state = model_state_sha256(model)
+            witness = _Witness(manifest,parts,arm,model,opt,mask)
+            hook = opt.register_step_post_hook(witness.post_step)
+            try:
+                result = run_continual_experiment(
+                    model,stream,opt,engine=engine,
+                    config=proto.continual_config(seed=SEED,device="cpu"),
+                    batch_evidence_observer=witness.batch,
+                    evaluation_count_observer=witness.count)
+                witness.finish()
+                if result.global_steps != witness.steps:
+                    raise ValueError("runner and actual optimizer count disagree")
+                if arm == ARMS[0]:
+                    recruited = [x.recruited_nodes for x in result.structural_history]
+                    if recruited != list(range(4,14)):
+                        raise ValueError("progressive recruitment schedule drift")
+                else:
+                    model.assert_masks(opt)
+                if source_inventory()!=before:
+                    raise ValueError("source changed during local qualification")
+                for split,(x,y) in parts.items():
+                    if manifest["partitions"][split] != {
+                        "features_sha256":tensor_content_sha256(x),
+                        "labels_sha256":tensor_content_sha256(y)}:
+                        raise ValueError("original synthetic partition changed")
+                return {"kind":KIND,"arm":arm,"engineering_seed":SEED,
+                        "actual_optimizer_post_hooks":witness.steps,
+                        "actual_train_batches":witness.train_batches,
+                        "actual_eval_batches":witness.eval_batches,
+                        "actual_eval_calls":witness.eval_calls,
+                        "fixed_mask_checks":witness.mask_passes,
+                        "fixed_mask_sha256_reduced_width":mask,
+                        "source_inventory_sha256":_digest(before),
+                        "original_row_manifest_sha256":_digest(manifest),
+                        "batch_evidence_chain_sha256":witness.head,
+                        "eval_count_chain_sha256":witness.count_head,
+                        "initial_state_sha256":start_state,
+                        "final_state_sha256":model_state_sha256(model),
+                        "reduced_width":True,"generated_data_only":True,
+                        "science_executable":False,"scientific_claim":"NONE",
+                        "external_attestation":False}
+            finally:
+                hook.remove()
+                if guard is not None:
+                    guard.remove()
+        finally:
+            torch.set_num_threads(previous_threads)
