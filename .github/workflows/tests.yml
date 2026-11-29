@@ -66,3 +66,13 @@ jobs:
           name: ci-validation-log
           path: ci-validation.log
           if-no-files-found: ignore
+
+      - name: Record D1-A full-width CPU model identity
+        run: uv run --no-sync python experiments/scripts/m13b_d1a_model_identity.py --model-only > /tmp/m13b-d1a-model-identity.json
+
+      - name: Retain D1-A model identity evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: m13b-d1a-model-identity
+          path: /tmp/m13b-d1a-model-identity.json
+          if-no-files-found: error
