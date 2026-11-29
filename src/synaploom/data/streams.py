@@ -98,7 +98,7 @@ def iter_tensor_batches(
         if batch_observer is not None:
             # Fresh primitive evidence only. ids are actual task-local indices,
             # not original bundle indices; a separate manifest must bind them.
-            batch_observer({"indices": ids.tolist(),
+            batch_observer({"batch_index": start // batch_size, "indices": ids.tolist(),
                             "features_sha256": tensor_content_sha256(batch_x),
                             "labels_sha256": tensor_content_sha256(batch_y)})
         yield batch_x, batch_y
