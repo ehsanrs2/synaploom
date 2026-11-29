@@ -140,3 +140,38 @@ def test_fullwidth_cpu_model_identity_and_fixed_mask():
     assert not result["protected_bundle_read"]
     assert not result["independent_attestation"]
     assert not result["science_executable"]
+
+
+def test_custom_safe_globals_blocked_before_load(tmp_path,monkeypatch):
+    p=tmp_path/"generated.pt"
+    h=write_bundle(p,bundle())
+    monkeypatch.setattr(torch.serialization,"get_safe_globals",lambda:[UnsupportedFixture])
+    monkeypatch.setattr(torch,"load",lambda *a,**kw:pytest.fail("unexpected load"))
+    with pytest.raises(ValueError,match="safe globals"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+
+
+def test_future_real_boundary_pins_required_before_open(monkeypatch):
+    monkeypatch.setattr(q,"read_pinned_tensor_snapshot",lambda *a,**kw:pytest.fail("unexpected read"))
+    with pytest.raises(ValueError,match="detached"):
+        q.admit_frozen_bundle("not-accessed.pt",expected_row_manifest_sha256="")
+
+
+def test_future_boundary_calls_fixed_historical_pin_and_geometry(monkeypatch):
+    loaded={"artificial_stub":True}
+    stream=object()
+    calls=[]
+    def load(path,*,expected_sha256):
+        calls.append(("load",path,expected_sha256))
+        return loaded
+    def validate(value,**kw):
+        assert value is loaded
+        calls.append(("validate",kw))
+        return stream,{"record_sha256":"a"*64}
+    monkeypatch.setattr(q,"read_pinned_tensor_snapshot",load)
+    monkeypatch.setattr(q,"validate_and_bind_bundle",validate)
+    assert q.admit_frozen_bundle("not-accessed.pt",expected_row_manifest_sha256="a"*64)[0] is stream
+    assert calls==[("load","not-accessed.pt",q.H1A2_FEATURE_SHA256),
+                   ("validate",dict(feature_dim=512,train_per_class=500,eval_per_class=100))]
+    with pytest.raises(ValueError,match="detached row manifest"):
+        q.admit_frozen_bundle("not-accessed.pt",expected_row_manifest_sha256="b"*64)
