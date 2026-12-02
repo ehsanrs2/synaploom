@@ -113,6 +113,8 @@ def data_report(path: Path) -> dict:
                 for t in manifest["tasks"]],
             "admission_elapsed_ms": (time.monotonic_ns()-started+999999)//1000000,
             "restricted_load_passed": True,
+            "restricted_load_policy": "FROZEN_SHA256_WEIGHTS_ONLY_SCOPED_TORCHVERSION_V1",
+            "additional_safe_globals_after_load": len(torch.serialization.get_safe_globals()),
             "row_pin_independently_authenticated": False}
 
 
