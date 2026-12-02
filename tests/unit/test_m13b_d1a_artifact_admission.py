@@ -189,3 +189,58 @@ def test_future_boundary_calls_fixed_historical_pin_and_geometry(monkeypatch):
                    ("validate",dict(feature_dim=512,train_per_class=500,eval_per_class=100))]
     with pytest.raises(ValueError,match="detached row manifest"):
         q.admit_frozen_bundle("not-accessed.pt",expected_row_manifest_sha256="b"*64)
+
+
+def test_historical_version_metadata_scoped_and_tensor_identity(tmp_path,monkeypatch):
+    from torch.torch_version import TorchVersion
+    fixture=bundle()
+    fixture["metadata"]["torch_version"]=TorchVersion("2.14.1+cpu")
+    p=tmp_path/"historical_fixture.pt"
+    h=write_bundle(p,fixture)
+    # A fixture digest stands in for the one hard-coded historical pin.
+    # Generic caller-supplied digest must never grant the exception.
+    with pytest.raises(Exception,match="TorchVersion"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    monkeypatch.setattr(q,"H1A2_FEATURE_SHA256",h)
+    original=torch.load
+    calls=[]
+    def record(*args,**kwargs):
+        calls.append((kwargs,torch.serialization.get_safe_globals()))
+        return original(*args,**kwargs)
+    monkeypatch.setattr(torch,"load",record)
+    loaded=q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    assert calls==[({"map_location":"cpu","weights_only":True},[TorchVersion])]
+    assert torch.serialization.get_safe_globals()==[]
+    assert str(loaded["metadata"]["torch_version"])=="2.14.1+cpu"
+    for key in ("train_features","train_targets","eval_features","eval_targets"):
+        assert tensor_content_sha256(loaded[key])==tensor_content_sha256(fixture[key])
+    _,manifest=q.validate_and_bind_bundle(loaded,feature_dim=3,train_per_class=2,eval_per_class=1)
+    _,reference=q.validate_and_bind_bundle(fixture,feature_dim=3,train_per_class=2,eval_per_class=1)
+    assert manifest==reference
+    assert sha256(p.read_bytes()).hexdigest()==h
+
+
+def test_historical_exception_rejects_other_globals_before_load(tmp_path,monkeypatch):
+    from torch.torch_version import TorchVersion
+    p=tmp_path/"mixed.pt"
+    h=write_bundle(p,{"version":TorchVersion("2.14.1"),"other":UnsupportedFixture()})
+    monkeypatch.setattr(q,"H1A2_FEATURE_SHA256",h)
+    monkeypatch.setattr(torch,"load",lambda *a,**kw:pytest.fail("unexpected load"))
+    with pytest.raises(ValueError,match="unexpected historical checkpoint globals"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    assert torch.serialization.get_safe_globals()==[]
+
+
+def test_historical_exception_restores_allowlist_on_failure(tmp_path,monkeypatch):
+    from torch.torch_version import TorchVersion
+    p=tmp_path/"historical_fixture.pt"
+    h=write_bundle(p,{"version":TorchVersion("2.14.1")})
+    monkeypatch.setattr(q,"H1A2_FEATURE_SHA256",h)
+    def fail(*args,**kwargs):
+        assert kwargs["weights_only"] is True
+        assert torch.serialization.get_safe_globals()==[TorchVersion]
+        raise RuntimeError("injected restricted loader failure")
+    monkeypatch.setattr(torch,"load",fail)
+    with pytest.raises(RuntimeError,match="injected"):
+        q.read_pinned_tensor_snapshot(p,expected_sha256=h)
+    assert torch.serialization.get_safe_globals()==[]

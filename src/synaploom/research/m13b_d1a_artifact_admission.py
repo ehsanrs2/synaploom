@@ -14,6 +14,7 @@ import stat
 from typing import Any
 
 import torch
+from torch.torch_version import TorchVersion
 
 from synaploom.data.streams import ContinualStream, TensorTask, tensor_content_sha256
 from synaploom.protocols.h1a import H1A_CLASS_ORDER
@@ -36,7 +37,9 @@ def read_pinned_tensor_snapshot(path: Path, *, expected_sha256: str) -> dict[str
 
     Expected digest must come from a separately trusted manifest. Equality
     alone is not publisher authentication. No unrestricted pickle fallback
-    or global allowlist modification. No file reopening after hashing.
+    or persistent allowlist modification. Only the exact historical feature
+    digest permits a scoped TorchVersion metadata compatibility exception.
+    Call in a dedicated single-threaded admission process. No file reopening.
     """
     if (type(expected_sha256) is not str or len(expected_sha256) != 64
             or any(c not in "0123456789abcdef" for c in expected_sha256)):
@@ -53,7 +56,19 @@ def read_pinned_tensor_snapshot(path: Path, *, expected_sha256: str) -> dict[str
         raise ValueError("artifact SHA-256 mismatch before deserialization")
     if torch.serialization.get_safe_globals():
         raise ValueError("unexpected custom safe globals; use a clean isolated worker")
-    value = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    if expected_sha256 == H1A2_FEATURE_SHA256:
+        # Original feature extractor serialized torch.__version__ (TorchVersion,
+        # a str subclass). Permit only this specific class for the frozen bytes.
+        # Static inspection is supplemental, not a proof of pickle safety.
+        extra = set(torch.serialization.get_unsafe_globals_in_checkpoint(io.BytesIO(raw)))
+        if extra - {"torch.torch_version.TorchVersion"}:
+            raise ValueError("unexpected historical checkpoint globals")
+        with torch.serialization.safe_globals([TorchVersion] if extra else []):
+            value = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+        if torch.serialization.get_safe_globals():
+            raise ValueError("unexpected safe globals after scoped load")
+    else:
+        value = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     if type(value) is not dict:
         raise ValueError("expected a plain tensor bundle dictionary")
     return value
