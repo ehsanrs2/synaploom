@@ -57,7 +57,7 @@ def bind_registry(registry, *, population, expected_registry_sha256):
         raise ValueError("wrong registry geometry")
     draws=[s.get("seed") for s in slots[::2]]
     expected=registry_candidate(draws,population)
-    if (registry!=expected or not _sha(expected_registry_sha256)
+    if (digest(registry)!=digest(expected) or not _sha(expected_registry_sha256)
             or digest(expected)!=expected_registry_sha256):
         raise ValueError("registry order or detached digest mismatch")
     return expected["slots"]
