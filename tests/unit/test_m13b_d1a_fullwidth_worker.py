@@ -58,7 +58,12 @@ def test_seed_exclusions_cover_base_and_epoch_offsets():
     assert not report["seed_draw_executed"]
     assert len(seeds.OFFSETS)==200
     first=seeds.base_at_ordinal(report,0)
-    assert first==seeds.SEED_MIN+1
+    # Final-stage epoch offsets MAX_OFFSET-19..MAX_OFFSET exclude
+    # the entire initial 20-value block, not just its first element.
+    assert set(range(seeds.SEED_MIN,seeds.SEED_MIN+20)) <= excluded
+    assert first==seeds.SEED_MIN+20
+    assert first not in excluded
+    assert all(x in excluded for x in range(seeds.SEED_MIN,first))
     assert seeds.base_at_ordinal(report,report["population_count"]-1)==seeds.SEED_MAX
     for ordinal in (0,1,100,100000):
         candidate=seeds.base_at_ordinal(report,ordinal)
