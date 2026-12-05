@@ -22,6 +22,7 @@ from synaploom.research.fixed_sparse_baseline import (
 )
 from synaploom.research.m13b_d2_live_cpu_runner_probe import _preserve_cpu_rng
 from synaploom.training.continual import run_continual_experiment
+from synaploom.training.engine import TrainingEngine
 from synaploom.training.state_digest import model_state_sha256
 
 KIND = "M13B_D1A_ACTUAL_CPU_TRAINING_PATH_V1"
@@ -110,10 +111,12 @@ def _stream() -> tuple[ContinualStream, dict[str, Any], dict[str, tuple[torch.Te
 class _Witness:
     """Trusted in-process observer, independent schedule and source-row reference."""
 
-    def __init__(self, manifest, parts, arm, model, optimizer, mask_digest):
+    def __init__(self, manifest, parts, arm, model, optimizer, mask_digest, *, seed=SEED):
         self.manifest, self.parts = manifest, parts
         self.arm, self.model, self.optimizer = arm, model, optimizer
         self.mask_digest = mask_digest
+        self.seed = seed
+        self.count_events = []
         self.steps = self.mask_passes = self.train_batches = self.eval_batches = 0
         self.eval_calls = 0
         self.stage_counts, self.epoch_counts = {}, {}
@@ -129,7 +132,7 @@ class _Witness:
             for epoch in range(1,21):
                 step = (s*20+epoch-1)*40
                 generator = torch.Generator(device="cpu")
-                generator.manual_seed(SEED+s*10007+epoch-1)
+                generator.manual_seed(self.seed+s*10007+epoch-1)
                 ids = torch.randperm(5000, generator=generator).tolist()
                 for b in range(40):
                     yield ("train", s, s, epoch, step+b, 128, allowed,
@@ -202,6 +205,7 @@ class _Witness:
                     "examples":1000,"correct":correct})):
             raise ValueError("exact evaluation count event mismatch")
         self.count_head = _digest({"prior":self.count_head,"event":record})
+        self.count_events.append(dict(record))
         self.eval_calls += 1
         if phase == "epoch":
             self.epoch_counts[(s,e)] = correct
@@ -222,80 +226,108 @@ class _Witness:
                 raise ValueError("epoch count disagrees with actual learning curve")
 
 
-def run_generated_fullshape_cpu(arm: str, *, expected_source: dict[str,str] | None = None):
-    """Fixed artificial stream, engineering seed 13, one CPU arm per call.
+def _run_witnessed_trajectory(arm, *, stream, manifest, parts, proto, seed,
+                              device, expected_source, expected_mask=None):
+    """Internal shared execution core; NOT a launcher or authorization boundary.
 
-    No caller-controlled data, model dimensions, device, seed or training command.
-    Local source pins are only equality checks, not independent signatures.
+    The only enabled caller is the generated reduced-width CPU qualification.
+    The future admitted full-width path must bind all inputs before entering.
+    Keep raw count events inside the caller's private outcome boundary.
     """
     if arm not in ARMS:
+        raise ValueError("unknown trajectory arm")
+    if source_inventory()!=expected_source:
+        raise ValueError("local source inventory pin mismatch")
+    if type(seed) is not int or not 0 <= seed <= SEED_MAX:
+        raise ValueError("invalid bounded training seed")
+    mask,guard,hook=None,None,None
+    if arm == ARMS[0]:
+        model,_,engine,_=build_h1a_variant(arm,stream=stream,seed=seed,protocol=proto)
+        model.to(device)
+    else:
+        model,ledger=build_h1a_fixed_sparse_feasibility(
+            proto,seed=seed,mask_seed=MASK_SEED)
+        mask=ledger.mask_sha256
+        if expected_mask is not None and mask!=expected_mask:
+            raise ValueError("detached fixed mask mismatch")
+        model.to(device)
+        if model.mask_digest()!=mask:
+            raise ValueError("mask changed on device transfer")
+        engine=None
+    # Construct optimizer AFTER transfer; bind the actual device parameters.
+    opt=torch.optim.SGD(model.parameters(),lr=proto.learning_rate,
+                         momentum=proto.momentum,weight_decay=proto.weight_decay)
+    if engine is not None:
+        engine=TrainingEngine(model,opt,controller=engine.controller,
+                              criterion=engine.criterion,importance_decay=engine.importance_decay)
+    try:
+        if mask is not None:
+            guard=install_fixed_mask_guard(model,opt)
+        start_state=model_state_sha256(model)
+        witness=_Witness(manifest,parts,arm,model,opt,mask,seed=seed)
+        hook=opt.register_step_post_hook(witness.post_step)
+        result=run_continual_experiment(
+            model,stream,opt,engine=engine,
+            config=proto.continual_config(seed=seed,device=device),
+            batch_evidence_observer=witness.batch,
+            evaluation_count_observer=witness.count)
+        witness.finish(result)
+        if result.global_steps!=witness.steps:
+            raise ValueError("runner and actual optimizer count disagree")
+        if arm==ARMS[0]:
+            if [x.recruited_nodes for x in result.structural_history]!=list(range(4,14)):
+                raise ValueError("progressive recruitment schedule drift")
+        else:
+            model.assert_masks(opt)
+        if source_inventory()!=expected_source:
+            raise ValueError("source changed during local qualification")
+        for split,(x,y) in parts.items():
+            if manifest["partitions"][split]!={"features_sha256":tensor_content_sha256(x),
+                                               "labels_sha256":tensor_content_sha256(y)}:
+                raise ValueError("original partition changed")
+        return {"actual_optimizer_post_hooks":witness.steps,
+                "actual_train_batches":witness.train_batches,
+                "actual_eval_batches":witness.eval_batches,
+                "actual_eval_calls":witness.eval_calls,
+                "fixed_mask_checks":witness.mask_passes,
+                "fixed_mask_sha256":mask,
+                "source_inventory_sha256":_digest(expected_source),
+                "original_row_manifest_sha256":_digest(manifest),
+                "batch_evidence_chain_sha256":witness.head,
+                "eval_count_chain_sha256":witness.count_head,
+                "initial_state_sha256":start_state,
+                "final_state_sha256":model_state_sha256(model),
+                "count_events":witness.count_events}
+    finally:
+        if hook is not None:
+            hook.remove()
+        if guard is not None:
+            guard.remove()
+
+
+def run_generated_fullshape_cpu(arm: str, *, expected_source: dict[str,str] | None = None):
+    """Fixed artificial stream, engineering seed 13, one CPU arm per call."""
+    if arm not in ARMS:
         raise ValueError("unknown CPU qualification arm")
-    before = source_inventory()
-    if expected_source is not None and before != expected_source:
+    before=source_inventory()
+    if expected_source is not None and before!=expected_source:
         raise ValueError("local source inventory pin mismatch")
     seed_range_audit()
-    previous_threads = torch.get_num_threads()
+    previous_threads=torch.get_num_threads()
     with _preserve_cpu_rng():
         torch.set_num_threads(1)
         try:
-            stream, manifest, parts = _stream()
-            proto = replace(h1a2_protocol(), feature_dim=8, d_model=8, d_hidden=12)
-            mask = None
-            guard = None
-            if arm == ARMS[0]:
-                model,opt,engine,_ = build_h1a_variant(
-                    arm, stream=stream, seed=SEED, protocol=proto)
-            else:
-                model, ledger = build_h1a_fixed_sparse_feasibility(
-                    proto, seed=SEED, mask_seed=MASK_SEED)
-                opt = torch.optim.SGD(model.parameters(), lr=proto.learning_rate,
-                    momentum=proto.momentum, weight_decay=proto.weight_decay)
-                guard = install_fixed_mask_guard(model,opt)
-                mask,engine = ledger.mask_sha256,None
-            start_state = model_state_sha256(model)
-            witness = _Witness(manifest,parts,arm,model,opt,mask)
-            hook = opt.register_step_post_hook(witness.post_step)
-            try:
-                result = run_continual_experiment(
-                    model,stream,opt,engine=engine,
-                    config=proto.continual_config(seed=SEED,device="cpu"),
-                    batch_evidence_observer=witness.batch,
-                    evaluation_count_observer=witness.count)
-                witness.finish(result)
-                if result.global_steps != witness.steps:
-                    raise ValueError("runner and actual optimizer count disagree")
-                if arm == ARMS[0]:
-                    recruited = [x.recruited_nodes for x in result.structural_history]
-                    if recruited != list(range(4,14)):
-                        raise ValueError("progressive recruitment schedule drift")
-                else:
-                    model.assert_masks(opt)
-                if source_inventory()!=before:
-                    raise ValueError("source changed during local qualification")
-                for split,(x,y) in parts.items():
-                    if manifest["partitions"][split] != {
-                        "features_sha256":tensor_content_sha256(x),
-                        "labels_sha256":tensor_content_sha256(y)}:
-                        raise ValueError("original synthetic partition changed")
-                return {"kind":KIND,"arm":arm,"engineering_seed":SEED,
-                        "actual_optimizer_post_hooks":witness.steps,
-                        "actual_train_batches":witness.train_batches,
-                        "actual_eval_batches":witness.eval_batches,
-                        "actual_eval_calls":witness.eval_calls,
-                        "fixed_mask_checks":witness.mask_passes,
-                        "fixed_mask_sha256_reduced_width":mask,
-                        "source_inventory_sha256":_digest(before),
-                        "original_row_manifest_sha256":_digest(manifest),
-                        "batch_evidence_chain_sha256":witness.head,
-                        "eval_count_chain_sha256":witness.count_head,
-                        "initial_state_sha256":start_state,
-                        "final_state_sha256":model_state_sha256(model),
-                        "reduced_width":True,"generated_data_only":True,
-                        "science_executable":False,"scientific_claim":"NONE",
-                        "external_attestation":False}
-            finally:
-                hook.remove()
-                if guard is not None:
-                    guard.remove()
+            stream,manifest,parts=_stream()
+            proto=replace(h1a2_protocol(),feature_dim=8,d_model=8,d_hidden=12)
+            evidence=_run_witnessed_trajectory(
+                arm,stream=stream,manifest=manifest,parts=parts,proto=proto,
+                seed=SEED,device="cpu",expected_source=before)
+            # Counts are verified by the shared core, not exported by fixture.
+            del evidence["count_events"]
+            evidence["fixed_mask_sha256_reduced_width"]=evidence.pop("fixed_mask_sha256")
+            return {**evidence,"kind":KIND,"arm":arm,"engineering_seed":SEED,
+                    "reduced_width":True,"generated_data_only":True,
+                    "science_executable":False,"scientific_claim":"NONE",
+                    "external_attestation":False}
         finally:
             torch.set_num_threads(previous_threads)
