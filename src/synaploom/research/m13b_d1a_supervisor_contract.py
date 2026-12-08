@@ -144,8 +144,6 @@ def verify_prefix(registry, *, population, expected_registry_sha256,
                 raise ValueError("unknown release cannot claim release evidence")
         elif not _int(release) or not end<=release<=commit or not _sha(evidence):
             raise ValueError("missing external release commitment")
-        timely=(end<=deadlines["worker_deadline_ms"]
-                and commit<=deadlines["terminal_commit_deadline_ms"])
         # Every terminal, including a failed/timed-out slot, must be durably
         # committed inside its reserved cleanup window. A failed worker may
         # stop after its worker deadline, but it must still be released and
