@@ -71,7 +71,7 @@ def _margin(value):
 
 
 def slot_deadlines(arm, *, start_ms, cleanup_commit_margin_ms):
-    """Absolute offsets from the single occupied-session CLOCK_BOOTTIME origin."""
+    """Elapsed milliseconds from the single occupied-session CLOCK_BOOTTIME origin."""
     margin=_margin(cleanup_commit_margin_ms)
     if arm not in ARMS or not _int(start_ms):
         raise ValueError("invalid arm or occupied timestamp")
@@ -146,8 +146,14 @@ def verify_prefix(registry, *, population, expected_registry_sha256,
             raise ValueError("missing external release commitment")
         timely=(end<=deadlines["worker_deadline_ms"]
                 and commit<=deadlines["terminal_commit_deadline_ms"])
+        # Every terminal, including a failed/timed-out slot, must be durably
+        # committed inside its reserved cleanup window. A failed worker may
+        # stop after its worker deadline, but it must still be released and
+        # journaled before the terminal-commit deadline.
+        if commit>deadlines["terminal_commit_deadline_ms"]:
+            raise ValueError("terminal commit exceeded cleanup/commit reservation")
         if state=="COMPLETE":
-            if not timely or not _sha(outcome):
+            if end>deadlines["worker_deadline_ms"] or not _sha(outcome):
                 raise ValueError("late or unsealed successful terminal")
             completed+=1
         elif outcome is not None:
@@ -174,12 +180,14 @@ def verify_closed(registry, *, population, expected_registry_sha256,
                         records=records,cleanup_commit_margin_ms=cleanup_commit_margin_ms)
     if not _int(close_ms) or close_ms<prefix["last_commit_ms"]:
         raise ValueError("closure before terminal durability")
-    if prefix["stopped"]:
-        allowed={records[-1]["state"]}
-    elif prefix["completed"]==2*N and close_ms<=LIMIT_MS:
-        allowed={"COMPLETE"}
-    elif close_ms>LIMIT_MS:
+    if close_ms>LIMIT_MS:
+        # Record an actual overrun explicitly; never relabel it as an ordinary
+        # worker failure or a within-budget completion.
         allowed={"BUDGET_EXHAUSTED"}
+    elif prefix["stopped"]:
+        allowed={records[-1]["state"]}
+    elif prefix["completed"]==2*N:
+        allowed={"COMPLETE"}
     else:
         next_slot=prefix["next_slot"]
         if close_ms+TIMEOUT_MS[next_slot["arm"]]+cleanup_commit_margin_ms>LIMIT_MS:
