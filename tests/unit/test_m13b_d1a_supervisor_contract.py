@@ -91,3 +91,36 @@ def test_fail_closed_on_late_unsealed_or_unknown_release(bound):
 def test_dispatch_still_disabled():
     with pytest.raises(RuntimeError,match="SCIENCE_GPU_NO_GO"):
         q.run_supervised_science()
+
+
+def test_failed_slot_may_use_cleanup_window_but_commit_must_be_bounded(bound):
+    registry,kw=bound
+    first=record(registry["slots"][0],0)
+    timeout=q.TIMEOUT_MS[q.ARMS[0]]
+    timed_out={**first,"worker_end_ms":timeout+100,
+               "release_ms":timeout+200,"commit_ms":timeout+500,
+               "state":"TIMEOUT","sealed_outcome_sha256":None}
+    result=q.verify_prefix(registry,**kw,records=[timed_out])
+    assert result["stopped"] and result["completed"]==0
+    late_commit={**timed_out,"commit_ms":timeout+kw["cleanup_commit_margin_ms"]+1}
+    with pytest.raises(ValueError,match="cleanup/commit"):
+        q.verify_prefix(registry,**kw,records=[late_commit])
+
+
+def test_global_budget_overrun_must_be_declared(bound):
+    registry,kw=bound
+    first=record(registry["slots"][0],0)
+    close=q.LIMIT_MS+1
+    envelope={"kind":q.KIND,"registry_sha256":kw["expected_registry_sha256"],
+              "cleanup_commit_margin_ms":kw["cleanup_commit_margin_ms"],
+              "records":[first],"close_ms":close,
+              "close_reason":"BUDGET_EXHAUSTED"}
+    result=q.verify_closed(registry,**kw,records=[first],close_ms=close,
+        close_reason="BUDGET_EXHAUSTED",
+        expected_closure_sha256=q.digest(envelope))
+    assert result["status"]=="BUDGET_EXHAUSTED"
+    assert not result["complete_within_declared_budget"]
+    with pytest.raises(ValueError):
+        q.verify_closed(registry,**kw,records=[first],close_ms=close,
+            close_reason="FAILED",expected_closure_sha256=q.digest({
+                **envelope,"close_reason":"FAILED"}))
