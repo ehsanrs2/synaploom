@@ -53,7 +53,7 @@ def test_systemd_argv_is_fixed_shell_free_and_cgroup_scoped(tmp_path):
     assert "--user" in argv and "--no-block" in argv
     assert "--property=KillMode=control-group" in argv
     assert "--property=KillSignal=SIGTERM" in argv
-    assert "--property=TimeoutStopFailureMode=kill" in argv
+    assert "--property=TimeoutStopFailureMode=terminate" in argv
     assert "--property=Restart=no" in argv
     assert f"--property=RuntimeMaxSec={supervisor.RUNTIME_MS}ms" in argv
     assert f"--property=TimeoutStopSec={supervisor.STOP_MS}ms" in argv
