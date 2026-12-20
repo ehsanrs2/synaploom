@@ -490,3 +490,25 @@ At the 256 reference, final accuracy means were 9.539% (`progressive_reserve`) a
 **Interpretation guardrails:** `EXP-H1A-002 = INCONCLUSIVE` and `EXP-H1A-ORDER-001 = ORDER_SENSITIVE` remain unchanged. This study evaluates a fresh cohort, not the historical model states, because the earlier studies did not save their checkpoints. Any sample-level routing or performance optimization must be preregistered/validated separately and cannot retroactively change these results.
 
 **Next:** keep the study frozen; design independent R&D for prediction dependence on batch composition and separately profile CPU/GPU synchronization costs, with parity/fairness gates before scientific reruns.
+
+## M1.3b D1-A engineering-only — systemd CPU supervisor qualification (2026-12-20)
+
+Execution commit: `f1ef06e71d2067443daf60b23ac24725542f2a07`, merged PR #78. Owner-host report: Python 3.11.15, pytest 9.1.1, uv.lock unchanged. First wrapper invocation rejected incompatible uv 0.13.13 before dispatch. With the existing environment (no install/sync), from the clean pinned checkout, the successful commands were equivalent to:
+
+```bash
+export CUDA_VISIBLE_DEVICES=""
+export PYTHONPATH="$PWD/src"
+BASE="$HOME/.local/state/synaploom/systemd-cpu-qualification"
+STAMP=20261220T053722Z
+.venv/bin/python experiments/scripts/m13b_d1a_systemd_cpu_qualification.py \
+  --confirm-cpu-only --output-root "$BASE/normal-$STAMP"
+SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1 \
+  .venv/bin/python -m pytest -v tests/unit/test_m13b_d1a_systemd_cpu_supervisor.py \
+  --basetemp "$BASE/pytest-$STAMP"
+```
+
+Historical paths above identify retained evidence, not paths to reuse; a new fixture run would require fresh paths and separate need. Normal TIMEOUT_TREE_RELEASE_PASS; 7 passed in 10.12s; archived journal chain and record identities reviewed. Archive SHA-256 `ff606f1fb8b9501ade905c6595d2d3295c8e44f71fdc4377079022592109348e`. See [qualification and evidence review](research/m13b_external_baselines/D1A_SYSTEMD_CPU_SUPERVISOR_QUALIFICATION_V1.md) for precise digests and limits. Engineering CPU-only evidence; no scientific endpoint, no GPU release proof and no empirical cleanup margin. Next is independent custody and pin admission, not science execution.
+
+### D1-A prospective custody decision — 2026-12-20 (no execution)
+
+The owner approved trusted same-host local registration and outcome custody, without mandatory independent human/key custody. See [decision record](research/m13b_external_baselines/D1A_OWNER_LOCAL_CUSTODY_DECISION_V1.md). No outcome was generated or inspected; no experiment parameters or prior results changed. Local custody must be implemented and qualified before future execution.

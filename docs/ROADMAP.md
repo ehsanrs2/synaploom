@@ -117,6 +117,15 @@ After the internal causal result:
 - [ ] replay baseline as a separate replay-enabled resource condition
 - [ ] end-to-end CIFAR-100 replication if H1a is promising
 
+D1-A scoped engineering gates (not a scientific result):
+- [x] repository-owned CPU systemd process-tree normal timeout and live-supervisor-crash fixture; owner evidence reviewed (2026-12-20)
+- [x] owner approved trusted same-host local outcome custody; no independent-human/key-custody claim (2026-12-20)
+- [ ] qualify private local outcome artifacts, durable journal and closure-gated analysis release
+- [ ] review and commit source/data/mask/runtime admission pins and complete historical seed-exclusion inventory
+- [ ] compose durable real full-width worker supervisor and custody interfaces
+- [ ] separately authorize and qualify engineering GPU release, instrumented occupied-time budget and cleanup/commit margins
+- [ ] independently review D2/D3/D4, freeze protocol and obtain explicit manual science GO
+
 Exit criterion: H1a has a preregistered paired result and H1 can be evaluated against stronger external controls without hiding resource differences.
 
 ## M2 — Adaptive plasticity and stability
