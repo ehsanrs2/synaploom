@@ -1,6 +1,6 @@
 # D1-A systemd-backed CPU process-tree supervisor qualification V1
 
-Status: **ENGINEERING_FIXTURE_PREPARED / OWNER_HOST_RUN_PENDING / SCIENCE_GPU_NO_GO**.
+Status: **CPU_SYSTEMD_FIXTURE_EVIDENCE_REVIEW_PASS / SCIENCE_GPU_NO_GO**.
 
 Base: merged PR #76, main commit `a943ca25632dc533c1814dd72f4186f91839fb54`.
 
@@ -66,10 +66,26 @@ Local hash chaining is only a consistency check. The owner-host process observat
 
 ## Next gates
 
-1. Owner-host run of the repository-owned CPU fixture and live-worker supervisor-SIGKILL test.
+1. Completed: owner-host run of the repository-owned CPU fixture and live-worker supervisor-SIGKILL test; owner-supplied evidence reviewed below.
 2. Select and qualify a genuinely independent result custodian and public-key encryption/transport; no plaintext scores to the supervisor/operator.
 3. Compose real durable START/terminal/custody interfaces only after source, seed-population, mask, data-membership and optimizer/evaluator evidence are independently admitted.
 4. Separately qualify GPU process/context release and the global occupied-time reservation on the owner host.
 5. Independent D2/D3 review, D4 budget closure, final protocol freeze and a separate explicit manual science GO.
 
 No GPU, training, protected data, scientific seed draw or score access is performed by this PR.
+
+## Owner-host evidence review — 2026-12-20
+
+**Disposition: CPU_SYSTEMD_FIXTURE_EVIDENCE_REVIEW_PASS / SCIENCE_GPU_NO_GO.** PR #78 merged at `f1ef06e71d2067443daf60b23ac24725542f2a07`; exact PR-head CI #48048043323 and merged-main CI #50586246017 both succeeded. The owner reported a clean checkout pinned to this commit, Python 3.11.15, pytest 9.1.1 and unchanged uv.lock SHA-256 `edab5e935905569a33390d13a0b2535a2976cf3ab5a1b6e2f4b331bb0d87525a`. The first invocation stopped before dispatch because uv 0.13.13 did not meet the project's >=0.12.0,<0.13 requirement. Successful CPU-only execution used the existing .venv interpreter directly with CUDA_VISIBLE_DEVICES empty, PYTHONPATH set to src, no dependency synchronization and no lockfile modification; this was not a fresh uv --locked environment verification.
+
+Owner-supplied archive `synaploom-systemd-cpu-evidence-20261220T053722Z.tar.gz`: 2,630 bytes, SHA-256 `ff606f1fb8b9501ade905c6595d2d3295c8e44f71fdc4377079022592109348e`. Read all 31 regular, uniquely named members without executing archive contents or extracting paths. Recomputed canonical JSON bytes and each previous_sha256 link in both complete journals and the partial crash journal. Verified distinct service/invocation identities, monotonic journal observations, parent/child separate sessions and exact matching child/ready process markers; matched crash supervisor-ready marker byte-for-byte to the RUNNING record. The original archive remains with the owner; do not commit its raw contents.
+
+| Evidence | Owner-host result / reviewed record | SHA-256 of last durable record | Observed time |
+|---|---|---|---:|
+| Explicit normal command | TIMEOUT_TREE_RELEASE_PASS | `ead0f2c772c7f46e20da57fe67ee7817216ea6750541c81143fc1a497471c639` | 4385 ms close |
+| pytest normal timeout | TIMEOUT_TREE_RELEASE_PASS | `e514c580893559328e52be458f9f153e0950637042eee1bc7916c81e0143ef14` | 4365 ms close |
+| pytest live-supervisor SIGKILL | valid START/RUNNING prefix, deliberately no terminal or close | `6d9a74876a980211926ba356074b3a224c3a8150d0354028c0ccb35e17b441a4` | 67 ms running observation only |
+
+Both normal terminal records report Result=timeout, ExecMainCode=2, ExecMainStatus=9, ActiveState=failed, tree release verified, cgroup empty or removed, and both observed identities absent. The manual report's close digest, unit and invocation match the files. Preflight READY. The archived pytest log reports **7 passed in 10.12s, no skips**; the exact merged test source requires systemd timeout/SIGKILL, tree release, UNCLOSED_BLOCKED and retry_allowed=False after supervisor crash, so acceptance of that test is supported by the owner log. The crash journal intentionally contains no terminal observation, and neither its partial chain nor a successful local pytest log independently proves the live systemd state. The archived deliberately malformed START and minimal unclosed START fixtures also match their intended test shapes.
+
+The evidence review checks consistency of owner-supplied bytes and comparison to the exact merged contract; it is not an authenticated host/runtime attestation, independent custodian receipt, power-loss/reboot qualification, or a new live execution. Fixture timing is not a scientific cleanup/commit margin. No GPU execution, training, protected data access or scientific seed draw is reported. The approved D1/D3/D4 design and science permission remain unchanged.
