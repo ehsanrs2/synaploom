@@ -508,3 +508,7 @@ SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1 \
 ```
 
 Historical paths above identify retained evidence, not paths to reuse; a new fixture run would require fresh paths and separate need. Normal TIMEOUT_TREE_RELEASE_PASS; 7 passed in 10.12s; archived journal chain and record identities reviewed. Archive SHA-256 `ff606f1fb8b9501ade905c6595d2d3295c8e44f71fdc4377079022592109348e`. See [qualification and evidence review](research/m13b_external_baselines/D1A_SYSTEMD_CPU_SUPERVISOR_QUALIFICATION_V1.md) for precise digests and limits. Engineering CPU-only evidence; no scientific endpoint, no GPU release proof and no empirical cleanup margin. Next is independent custody and pin admission, not science execution.
+
+### D1-A prospective custody decision — 2026-12-20 (no execution)
+
+The owner approved trusted same-host local registration and outcome custody, without mandatory independent human/key custody. See [decision record](research/m13b_external_baselines/D1A_OWNER_LOCAL_CUSTODY_DECISION_V1.md). No outcome was generated or inspected; no experiment parameters or prior results changed. Local custody must be implemented and qualified before future execution.

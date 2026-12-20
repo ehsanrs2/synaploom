@@ -67,8 +67,8 @@ Local hash chaining is only a consistency check. The owner-host process observat
 ## Next gates
 
 1. Completed: owner-host run of the repository-owned CPU fixture and live-worker supervisor-SIGKILL test; owner-supplied evidence reviewed below.
-2. Select and qualify a genuinely independent result custodian and public-key encryption/transport; no plaintext scores to the supervisor/operator.
-3. Compose real durable START/terminal/custody interfaces only after source, seed-population, mask, data-membership and optimizer/evaluator evidence are independently admitted.
+2. Owner approved trusted local outcome custody (see [decision V1](D1A_OWNER_LOCAL_CUSTODY_DECISION_V1.md)); qualify private local output and closure-gated analysis without claiming independent custody.
+3. Compose real durable START/terminal/local custody interfaces and review/commit source, seed-population, mask, data-membership and optimizer/evaluator evidence.
 4. Separately qualify GPU process/context release and the global occupied-time reservation on the owner host.
 5. Independent D2/D3 review, D4 budget closure, final protocol freeze and a separate explicit manual science GO.
 
