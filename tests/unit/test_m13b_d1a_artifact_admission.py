@@ -244,3 +244,79 @@ def test_historical_exception_restores_allowlist_on_failure(tmp_path,monkeypatch
     with pytest.raises(RuntimeError,match="injected"):
         q.read_pinned_tensor_snapshot(p,expected_sha256=h)
     assert torch.serialization.get_safe_globals()==[]
+
+
+@pytest.mark.parametrize("field", ["train_features", "eval_targets"])
+def test_shape_preserving_row_or_label_shift_changes_detached_pin(field, monkeypatch):
+    value = bundle()
+    validate = q.validate_and_bind_bundle
+    geometry = dict(feature_dim=3, train_per_class=2, eval_per_class=1)
+    _, reference = validate(value, **geometry)
+    value[field] = value[field].roll(1, dims=0)
+    # Keep the tensor inventory valid. Isolate the row gate from the file gate.
+    monkeypatch.setattr(q, "read_pinned_tensor_snapshot", lambda *a, **kw: value)
+    monkeypatch.setattr(q, "validate_and_bind_bundle",
+                        lambda b, **kw: validate(b, **geometry))
+    with pytest.raises(ValueError, match="detached row manifest"):
+        q.admit_frozen_bundle("generated", expected_row_manifest_sha256=reference["record_sha256"])
+
+
+def test_wrong_mask_rejected_before_snapshot(monkeypatch):
+    from synaploom.research import m13b_d1a_fullwidth_worker as worker
+
+    monkeypatch.setattr(q, "read_pinned_tensor_snapshot",
+                        lambda *a, **kw: pytest.fail("unexpected read"))
+    with pytest.raises(ValueError, match="candidate pin"):
+        worker._compose_admitted_trajectory(
+            arm=worker.ARMS[1], seed=worker.SEED_MIN, feature_path="generated",
+            source_pin={}, row_pin=worker.REVIEWED_ROW_CANDIDATE, mask_pin="0"*64,
+            device="cuda:0")
+
+
+@pytest.fixture
+def launcher(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2]/"experiments/scripts/m13b_d1a_owner_host_admission.py"
+    spec = importlib.util.spec_from_file_location("admission_launcher", path)
+    module = importlib.util.module_from_spec(spec)
+    # Restore the caller's environment after importing the CPU-only launcher.
+    with monkeypatch.context() as env:
+        env.setenv("CUDA_VISIBLE_DEVICES", "")
+        spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("target", ["module", "spec"])
+def test_import_path_must_match_qualified_module_name(launcher, monkeypatch, target):
+    inventory = launcher.source_inventory()
+    assert launcher.import_paths(inventory)[q.__name__] == "research/m13b_d1a_artifact_admission.py"
+    other = str(launcher.ROOT/"src/synaploom/model.py")
+    if target == "module":
+        monkeypatch.setattr(q, "__file__", other)
+    else:
+        monkeypatch.setattr(q.__spec__, "origin", other)
+    with pytest.raises(ValueError, match="runtime import"):
+        launcher.import_paths(inventory)
+
+
+@pytest.mark.parametrize("changed", ["src/synaploom/model.py", "uv.lock",
+                                     "experiments/scripts/m13b_d1a_owner_host_admission.py"])
+def test_unfiltered_tree_bytes_checked_despite_clean_status(launcher, monkeypatch, tmp_path, changed):
+    # Supply a generated tree listing. The byte comparison uses real Git without a repository.
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    paths = ["src/synaploom/model.py", *launcher.INPUTS]
+    for path in paths:
+        (tmp_path/path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path/path).write_bytes(b"fixture")
+    check = launcher.subprocess.check_output
+    blob = launcher.git("hash-object", "--no-filters", "--", paths[0])
+    listing = "".join(f"100644 blob {blob}\t{path}\0" for path in paths).encode()
+    monkeypatch.setattr(launcher.subprocess, "check_output",
+                        lambda cmd, **kw: listing if "ls-tree" in cmd else check(cmd, **kw))
+    inventory = {"model.py": sha256(b"fixture").hexdigest()}
+    assert launcher.verify_tree("fixture", inventory)["uv.lock"] == inventory["model.py"]
+    (tmp_path/changed).write_bytes(b"drift")
+    with pytest.raises(ValueError, match="unfiltered source"):
+        launcher.verify_tree("fixture", inventory)

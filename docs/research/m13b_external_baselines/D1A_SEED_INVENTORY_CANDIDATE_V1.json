@@ -1,0 +1,66 @@
+{
+  "kind": "M13B_D1A_SEED_INVENTORY_CANDIDATE_V1",
+  "source_revision": "9026ff9412acfb2b4d2997b96e18b6384ca7ebed",
+  "historical_inventory_complete": false,
+  "population_frozen": false,
+  "seed_draw_executed": false,
+  "science_executable": false,
+  "open_items": [
+    "Owner reconciliation of manual runs, prior hosts, external scripts, overrides and missing metadata. No SynapLoom state directory was found on the current host.",
+    "Review future engineering reservations, non-H1a fixtures and derived RNG uses against the final executable revision.",
+    "Review numerical reservation of registry fixture IDs and composite entropy roots before population freeze."
+  ],
+  "owner_evidence": {
+    "source": "https://github.com/ehsanrs2/synaploom/issues/29#issuecomment-7438445435",
+    "reported_excerpt_sha256": "5208ad9efa5ec93c4f38ab0e96d190ffc50c6a812d886fb6da5276369d69fd44",
+    "scope": "Partial excerpt review only. The 60 numeric values include counters. Direct fields support stability, rerun, order and batch blocks. Initial and proposed blocks were footer-only."
+  },
+  "range_convention": "Inclusive. Expand epoch_base_ranges with all 200 offsets as a conservative reservation even for partial or planned runs. Other ranges reserve only the listed integers.",
+  "epoch_offset_source": "src/synaploom/training/continual.py",
+  "epoch_base_ranges": [
+    {"use":"EXP-H1A-001 protocol", "source":"src/synaploom/protocols/h1a.py", "ranges":[[0,9]]},
+    {"use":"EXP-H1A-STABILITY-001", "source":"src/synaploom/protocols/h1a_stability.py", "ranges":[[101,103]]},
+    {"use":"EXP-H1A-002", "source":"src/synaploom/protocols/h1a2.py", "ranges":[[201,210]]},
+    {"use":"EXP-H1A-ORDER-001", "source":"src/synaploom/protocols/h1a_order_sensitivity.py", "ranges":[[301,310]]},
+    {"use":"EXP-H1A-EVALBATCH-001", "source":"src/synaploom/protocols/h1a_eval_batch_sensitivity.py", "ranges":[[401,410]]},
+    {"use":"Prior proposed cohort, includes fixed builder test 503", "source":"src/synaploom/research/m13b_prereg_candidate.py", "ranges":[[501,510]]},
+    {"use":"CUDA pilot", "source":"src/synaploom/research/m13b_trainonly_cuda_pilot.py", "ranges":[[13,13]]},
+    {"use":"Cost calibration", "source":"src/synaploom/research/m13b_cost_calibration.py", "ranges":[[13,13]]},
+    {"use":"Full-shape cost probe", "source":"src/synaploom/research/m13b_d4_fullshape_cost.py", "ranges":[[13,13]]},
+    {"use":"CPU fixture block and proposed low engineering reserve", "source":"src/synaploom/research/m13b_d1a_actual_cpu_training_path.py", "ranges":[[0,23]]}
+  ],
+  "other_ranges": [
+    {"use":"Pilot and calibration masks, per-class subset 41 + class_id", "source":"src/synaploom/research/m13b_d4_fullshape_cost.py", "ranges":[[17,18],[41,140]]},
+    {"use":"Reference initialization and fixed mask pair", "source":"src/synaploom/research/fixed_sparse_baseline.py", "ranges":[[1,1],[20261026,20261027]]},
+    {"use":"Order and pooled bootstrap IDs", "source":"src/synaploom/protocols/h1a_order_sensitivity.py", "ranges":[[1337,1339],[7331,7331]]},
+    {"use":"Smoke test", "source":"experiments/scripts/m1_1_smoke.py", "ranges":[[2026,2026]]},
+    {"use":"Synthetic small-n sensitivity", "source":"src/synaploom/research/m13b_smalln_method_sensitivity.py", "ranges":[[8927,8927]]},
+    {"use":"Synthetic D3 SeedSequence root word only, no claim of scalar RNG equivalence", "source":"src/synaploom/research/m13b_d3_prpl_eb_cpu.py", "ranges":[[20261109,20261109]]},
+    {"use":"Registry fixture ID only, no training RNG invoked", "source":"tests/unit/test_m13b_d1a_supervisor_contract.py", "ranges":[[1000000,1000000]]}
+  ],
+  "excluded_base_ranges": [
+    [1000000, 1000000],
+    [20170944, 20170964],
+    [20171027, 20171046],
+    [20180951, 20180971],
+    [20181034, 20181053],
+    [20190958, 20190978],
+    [20191041, 20191060],
+    [20200965, 20200985],
+    [20201048, 20201067],
+    [20210972, 20210992],
+    [20211055, 20211074],
+    [20220979, 20220999],
+    [20221062, 20221081],
+    [20230986, 20231006],
+    [20231069, 20231088],
+    [20240993, 20241013],
+    [20241076, 20241095],
+    [20251000, 20251020],
+    [20251083, 20251102],
+    [20261007, 20261027],
+    [20261090, 20261109]
+  ],
+  "population_count": 4293866885,
+  "population_record_sha256": "5886fdad612ca4a8966820aa6d00dc81af790be45a6b90e15d1d6ee20b30ff06"
+}

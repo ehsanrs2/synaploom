@@ -29,11 +29,55 @@ from synaploom.research.m13b_d1a_actual_cpu_training_path import (
 
 ROOT = Path(__file__).resolve().parents[2]
 KIND = "M13B_D1A_OWNER_HOST_ADMISSION_V1"
+INPUTS = ("uv.lock", "pyproject.toml", ".python-version",
+          "experiments/scripts/m13b_d1a_owner_host_admission.py")
 
 
 def git(*args: str) -> str:
     return subprocess.check_output(["git", "-C", str(ROOT), *args],
                                    text=True).strip()
+
+
+def verify_tree(expected_commit: str, inventory: dict[str, str]) -> dict[str, str]:
+    """Check unfiltered file contents, even when Git status omits local edits."""
+    prefix = "src/synaploom/"
+    tracked = subprocess.check_output([
+        "git", "-C", str(ROOT), "ls-tree", "-r", "-z", expected_commit,
+        "--", prefix, *INPUTS,
+    ]).decode("utf-8").split("\0")
+    blobs = {}
+    for entry in filter(None, tracked):
+        info, path = entry.split("\t", 1)
+        if path in INPUTS or path.endswith(".py"):
+            mode, kind, blob = info.split()
+            if (kind != "blob" or mode not in ("100644", "100755")
+                    or (ROOT/path).resolve() != ROOT/path):
+                raise ValueError("unexpected source file type or symlink")
+            blobs[path] = blob
+    if set(blobs) != set(INPUTS) | {prefix + name for name in inventory}:
+        raise ValueError("Python or launcher inventory differs from tracked tree")
+    if git("hash-object", "--no-filters", "--", *blobs).splitlines() != list(blobs.values()):
+        raise ValueError("unfiltered source bytes differ from tracked tree")
+    return {name: sha256((ROOT/name).read_bytes()).hexdigest() for name in INPUTS}
+
+
+def import_paths(inventory: dict[str, str]) -> dict[str, str]:
+    """Bind every loaded package name to its own tracked source location."""
+    source_root = ROOT / "src/synaploom"
+    paths = {}
+    for name, module in tuple(sys.modules.items()):
+        if name == "synaploom" or name.startswith("synaploom."):
+            parts = name.split(".")[1:]
+            expected = "/".join([*parts, "__init__.py"]) if hasattr(module, "__path__") else (
+                "/".join(parts) + ".py")
+            origin = getattr(getattr(module, "__spec__", None), "origin", None)
+            location = getattr(module, "__file__", None)
+            if (expected not in inventory or not location or not origin
+                    or Path(location).resolve() != source_root/expected
+                    or Path(origin).resolve() != source_root/expected):
+                raise ValueError("unexpected SynapLoom runtime import location")
+            paths[name] = expected
+    return paths
 
 
 def checkout(expected_commit: str) -> dict:
@@ -44,22 +88,12 @@ def checkout(expected_commit: str) -> dict:
         raise ValueError("checkout does not match expected commit")
     if git("status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("checkout must be clean including nonignored untracked files")
-    source_root = ROOT / "src/synaploom"
-    for name, module in tuple(sys.modules.items()):
-        if name == "synaploom" or name.startswith("synaploom."):
-            location = getattr(module, "__file__", None)
-            if location is None or not Path(location).resolve().is_relative_to(source_root):
-                raise ValueError("unexpected SynapLoom runtime import location")
     inventory = source_inventory()
-    tracked = subprocess.check_output(
-        ["git","-C",str(ROOT),"ls-tree","-r","--name-only","-z",
-         expected_commit,"--","src/synaploom"]).decode("utf-8").split("\0")
-    expected = {p.removeprefix("src/synaploom/") for p in tracked if p.endswith(".py")}
-    if set(inventory)!=expected or any((source_root/p).is_symlink() for p in expected):
-        raise ValueError("Python source inventory differs from tracked tree")
+    inputs = verify_tree(expected_commit, inventory)
     return {"commit": expected_commit, "tree": git("rev-parse", "HEAD^{tree}"),
             "source_py_inventory": inventory,
-            "uv_lock_sha256": sha256((ROOT/"uv.lock").read_bytes()).hexdigest()}
+            "import_paths": import_paths(inventory), "input_sha256": inputs,
+            "uv_lock_sha256": inputs["uv.lock"]}
 
 
 def runtime() -> dict:
@@ -68,6 +102,11 @@ def runtime() -> dict:
         (str(d.metadata["Name"]), str(d.version))
         for d in importlib.metadata.distributions() if d.metadata["Name"])
     return {"python": sys.version, "platform": platform.platform(),
+            "interpreter_sha256": sha256(Path(sys.executable).read_bytes()).hexdigest(),
+            "torch_init_sha256": sha256(Path(torch.__file__).read_bytes()).hexdigest(),
+            "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
+            "deterministic_warn_only": torch.is_deterministic_algorithms_warn_only_enabled(),
+            "float32_matmul_precision": torch.get_float32_matmul_precision(),
             "machine": platform.machine(), "torch": str(torch.__version__),
             "torch_cuda_build": torch.version.cuda,
             "torch_build_config": torch.__config__.show(),

@@ -36,6 +36,8 @@ uv run --locked pytest -q \
 
 ### A02 Resolve inputs and prospective sampling
 
+[Candidate exclusion inventory](research/m13b_external_baselines/D1A_SEED_INVENTORY_CANDIDATE_V1.json) · [Source and runtime handoff](research/m13b_external_baselines/D1A_A02_PIN_HANDOFF_V1.md). History, original snapshot and executable runtime remain open.
+
 - [ ] **A02a — Owner + engineering.** Collect historical base, derived, calibration, pilot, fixture and reserved IDs with source and completeness declaration. Reconcile all variable epoch offsets and both mask reserves using the [population code](../src/synaploom/research/m13b_d1a_seed_population.py). Independently check boundaries, gaps and ordinal mapping. Keep unknown history explicit. Produce exclusion manifest and proposed population digest without drawing.
 - [ ] **A02b — Engineering.** Reconcile the exact candidate source tree, imported Python paths, launcher, clean checkout, dependency lock, interpreter, device, driver, CUDA, deterministic settings, class order O0, original row IDs and ordered feature/label digests. Bind the original restricted snapshot, row manifest and fixed mask to the final reviewed source. Test wrong mask, shifted row, changed label and source mutation. A new commit requires revisiting affected pins. Keep runtime-generated data off Git.
 - [ ] **A02c — Review.** Specify content pins without a self-referential commit hash. Use a separate pre-run record pointing to the executable revision and its tree. Distinguish candidate evidence from approved pins and named file contents from installed runtime identity. No claim of adversarial protection or independent host attestation.
