@@ -1,5 +1,17 @@
 # Roadmap
 
+**Current step (2026-12-25)** — M1.3b D1-A, **A01a** in the [execution plan](SYNAPLOOM_EXECUTION_PLAN.md). The plan tracks individual tasks, acceptance, owners by role and fallback decisions. This page tracks milestone scope. [راهنمای فارسی](ROADMAP_FA.md) · [Research review](research/STRUCTURAL_LEARNING_REVIEW.md) · [Study designs](research/EXPERIMENT_DESIGN_GUIDE.md).
+
+| Execution sequence | Milestone | Scientific decision |
+|---|---|---|
+| A01–A05 | M1.3b, scoped D1-A | Can the registered two-arm comparison close validly, and what can it support? |
+| B01–B03 | M1.3b follow-up | Locate old-task errors and establish fair baselines and routing semantics |
+| C01–C04 | M2 plus single-modality H3/H7 tests | Is adaptive structure useful beyond simple controls at acceptable cost? |
+| D01–D04 | M3–M5 | Do private pathways and learned associations transfer under realistic shifts? |
+| Optional extensions | M6 | Does a single biological mechanism add reproducible value? |
+
+A01–A05 preserve the owner-approved design and separate authorization requirements. B–D are candidate studies. Earlier limited replay research under C02 requires a separate decision. The initial results remain frozen. A stage may close with a documented stop.
+
 ## M0 — Foundation
 
 Goal: make the project reproducible before implementation.
@@ -98,7 +110,7 @@ Implemented/preregistered:
 - [x] preregister EXP-H1A-002 with fresh seeds and calibrated lr=0.01
 - [x] execute EXP-H1A-002 and record the paired scientific result — 50/50 numerically valid runs; preregistered overall verdict INCONCLUSIVE
 - [x] preregister EXP-H1A-ORDER-001 class-order sensitivity: three fixed orders x 10 paired seeds x two primary variants
-- [x] implement sensitivity runner and protocol/unit tests with exact order fingerprints and 60-run manifest validation — PR #15; local validation pending
+- [x] implement sensitivity runner and protocol/unit tests with exact order fingerprints and 60-run manifest validation — PR #15 (validation recorded below)
 - [x] run local tests and dry-run, then merge PR #15 — 43 tests passed and the dry-run confirmed the frozen 60-run matrix
 - [x] execute EXP-H1A-ORDER-001 and record results — 60/60 numerically valid runs; registered classification ORDER_SENSITIVE; EXP-H1A-002 remains INCONCLUSIVE
 - [x] preregister EXP-H1A-EVALBATCH-001 evaluation batch-size sensitivity: fixed O0 class order, fresh paired seeds 401–410, sizes 32/64/128/256/512/1024, all measured on the same in-memory model state
@@ -110,8 +122,9 @@ Implemented/preregistered:
 
 #### M1.3b — external sparse/continual controls
 
-After the internal causal result:
-- [ ] fixed sparse baseline
+Current D1-A scope and wider controls:
+- [x] implement the [in-house fixed masked MLP candidate](../src/synaploom/research/fixed_sparse_baseline.py)
+- [ ] qualify the comparator and record the D1-A scientific decision (A04–A05)
 - [ ] RigL-style dynamic sparse baseline where implementation fidelity is acceptable
 - [ ] NISPA-style sparse continual baseline where feasible
 - [ ] replay baseline as a separate replay-enabled resource condition
@@ -200,12 +213,12 @@ A milestone should not automatically lead to the next mechanism.
 If the core structural hypotheses fail against strong baselines under fair budgets, document the negative result and revise or stop that line before adding complexity.
 
 
-### M1.3 routing-provenance research — after PR #27
+### M1.3 routing and checkpoint research
 
 - [x] research-only sample routing / grouped executor and opt-in inference-diagnostic session (no training integration)
 - [x] read-only routing metadata check, trusted model-only loader, and isolated full-envelope shadow audit; do not call this complete resume
-- [ ] freeze controller-policy identity record, independent digest and mismatch test (draft PR pending)
+- [x] merge research-only controller-policy identity and digest comparison ([PR #28](https://github.com/ehsanrs2/synaploom/pull/28))
 - [ ] freeze experiment/config/feature/source/data-order/stream-offset/structural-event cursor provenance
 - [ ] qualify full checkpoint resume in disposable CPU/CUDA sessions with optimizer/controller/RNG transaction gates
 - [ ] qualify representative GPU memory, numerical, exact-tie and performance gates before any optimization promotion
-- [ ] return to stronger sparse/continual baselines and scientific hypothesis tests; no H1a benefit claim yet
+- [ ] qualify sample-level training separately (B03). Full resume is outside the zero-retry D1-A design.
