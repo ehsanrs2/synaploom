@@ -1,0 +1,242 @@
+"""Only deterministic generated declarations, no real draws or model calls."""
+import errno
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import pytest
+
+from synaploom.research import m13b_d1a_local_journal as journal
+from synaploom.research import m13b_d1a_local_outcomes as local
+from synaploom.research import m13b_d1a_supervisor_contract as contract
+from synaploom.research.m13b_d1a_seed_population import prospective_population
+
+RELEASE = "e" * 64
+
+
+@pytest.fixture
+def plan():
+    population = prospective_population([13])
+    registry = contract.registry_candidate([1_000_000] * 360, population)
+    return dict(registry=registry, population=population,
+                expected_registry_sha256=contract.digest(registry),
+                pins={k: contract.digest(k) for k in local.PINS},
+                cleanup_commit_margin_ms=5000)
+
+
+def worker(slot, pins):
+    events = []
+    for s in range(10):
+        for e in range(1, 21):
+            events.append(dict(phase="epoch", stage=s, task_index=s, task_id=s,
+                               epoch=e, global_step=800*s + 40*e))
+        for t in range(s + 1):
+            events.append(dict(phase="stage", stage=s, task_index=t, task_id=t,
+                               epoch=0, global_step=800*(s + 1)))
+    head = sha256(b"synaploom/m13b/d1a/live-counts/v1\0").hexdigest()
+    for i, event in enumerate(events):
+        event.update(batch_size=256, examples=1000, correct=i)
+        head = contract.digest({"prior": head, "event": event})
+    fixed = slot["arm"] == contract.ARMS[1]
+    return dict(pins, arm=slot["arm"], seed=slot["seed"], science_executable=False,
+                fixed_mask_checks=8000 if fixed else 0,
+                fixed_mask_sha256=pins["fixed_mask_sha256"] if fixed else None,
+                actual_optimizer_post_hooks=8000, actual_train_batches=8000,
+                actual_eval_batches=1020, actual_eval_calls=255,
+                initial_state_sha256="a"*64, final_state_sha256="b"*64,
+                batch_evidence_chain_sha256="c"*64, eval_count_chain_sha256=head,
+                count_events=events)
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("source_inventory_sha256", "f"*64), ("fixed_mask_sha256", None),
+    ("original_row_manifest_sha256", "d"*64), ("actual_optimizer_post_hooks", 7999),
+    ("actual_eval_batches", 1020.0), ("seed", True), ("arm", contract.ARMS[0]),
+    ("loss", "private-marker"), ("eval_count_chain_sha256", "a"*64),
+    ("count_events", []),
+])
+def test_worker_rejects_wrong_evidence(plan, key, bad):
+    slot = plan["registry"]["slots"][1]
+    payload = worker(slot, plan["pins"])
+    payload[key] = bad
+    with pytest.raises(ValueError) as exc:
+        local.validate_payload(slot, plan["pins"], payload)
+    assert "private-marker" not in str(exc.value)
+
+
+def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys):
+    root = tmp_path / "session"
+    slots = plan["registry"]["slots"]
+    arms = {slot["arm"]: worker(slot, plan["pins"]) for slot in slots[:2]}
+    with journal.generated_session(root, **plan) as writer:
+        for i, expected in enumerate(slots):
+            slot = writer.start()
+            assert slot == expected
+            writer.running(1000+i, 2000+i)
+            writer.finish("COMPLETE", payload=arms[slot["arm"]], release=RELEASE)
+        with pytest.raises(ValueError):
+            journal.release_generated(root, {}, **plan)
+        receipt = writer.close()
+    report = journal.inspect_closed(root, receipt, **plan)
+    assert report["completed"] == 720 and report["not_started"] == 0
+    for flag in ("retry_allowed", "analysis_authorized", "gpu_release_verified",
+                 "external_custody_verified", "science_executable"):
+        assert report[flag] is False
+    assert root.stat().st_mode & 0o777 == 0o700
+    for path in root.iterdir():
+        assert path.stat().st_mode & 0o777 == 0o600
+        if path.suffix != ".private":
+            assert b"correct" not in path.read_bytes()
+    assert journal.release_generated(root, receipt, **plan) == [arms[s["arm"]] for s in slots]
+    with pytest.raises(ValueError):
+        journal.release_generated(root, dict(receipt, close_ms=journal.LIMIT_MS + 1), **plan)
+    for name, other in [("000.start", "001.start"), ("000.terminal", "001.terminal"),
+                        ("000.private", "003.private"), ("719.private", None)]:
+        path = root / name
+        original = path.read_bytes()
+        path.write_bytes((root / other).read_bytes() if other else b'{"private-marker":')
+        with pytest.raises(ValueError, match="session blocked") as exc:
+            journal.release_generated(root, receipt, **plan)
+        assert exc.value.__context__ is None
+        path.write_bytes(original)  # isolated test mutation only
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("state", contract.FAILURES)
+def test_failure_retained_no_retry(tmp_path, plan, state):
+    root = tmp_path / "case"
+    with journal.generated_session(root, **plan) as writer:
+        writer.start()
+        writer.running(20, 50)
+        writer.finish(state, release=None if state == "UNKNOWN_RELEASE" else RELEASE)
+        receipt = writer.close()
+    report = journal.inspect_closed(root, receipt, **plan)
+    assert report["not_started"] == 719 and report["status"] == state
+    with pytest.raises(ValueError):
+        journal.release_generated(root, receipt, **plan)
+    with pytest.raises(FileExistsError), journal.generated_session(root, **plan):
+        pass
+
+
+@pytest.mark.parametrize("boundary", [
+    "manifest", "000.start", "000.running", "000.private", "000.release",
+    "000.terminal", "000.commit", "close",
+])
+def test_loss_at_each_durable_boundary(tmp_path, plan, monkeypatch, boundary):
+    root = tmp_path / "case"
+    original = journal.io._write_new
+
+    def crash(directory, name, obj):
+        result = original(directory, name, obj)
+        if name == boundary:
+            raise InterruptedError
+        return result
+
+    monkeypatch.setattr(journal.io, "_write_new", crash)
+    with pytest.raises(InterruptedError), journal.generated_session(root, **plan) as writer:
+        slot = writer.start()
+        writer.running(20, 50)
+        writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+        writer.close()
+    assert (root / boundary).exists()
+    audit = journal.inspect_interruption(root, **plan)
+    assert audit["started"] == int(boundary != "manifest")
+    assert audit["not_started"] == 720 - audit["started"]
+    assert not audit["retry_allowed"] and not audit["analysis_authorized"]
+    with pytest.raises(ValueError):
+        journal.release_generated(root, {}, **plan)
+    with pytest.raises(FileExistsError), journal.generated_session(root, **plan):
+        pass
+
+
+def test_competing_writer_disk_full_and_permanent_stop(tmp_path, plan, monkeypatch):
+    root = tmp_path / "case"
+    with journal.generated_session(root, **plan) as writer:
+        with pytest.raises(FileExistsError), journal.generated_session(root, **plan):
+            pass
+        with pytest.raises(BlockingIOError), journal.io._lock(root):
+            pass
+        writer.start()
+
+        def full(*args):
+            raise OSError(errno.ENOSPC, "disk full")
+
+        monkeypatch.setattr(journal.io.os, "fsync", full)
+        with pytest.raises(OSError, match="disk full"):
+            writer.running(20, 50)
+        with pytest.raises(ValueError):
+            writer.start()
+    assert (root / "000.start").exists() and not (root / "close").exists()
+
+
+def test_post_fsync_time_and_reversal(tmp_path, plan, monkeypatch):
+    now = 0
+    monkeypatch.setattr(journal, "_now", lambda: now)
+    with journal.generated_session(tmp_path / "clock", **plan) as writer:
+        now = 10
+        writer.start()
+        now = 9
+        with pytest.raises(ValueError):
+            writer.running(1, 1)
+    root = tmp_path / "late"
+    original = journal.io._write_new
+
+    def delayed(directory, name, obj):
+        nonlocal now
+        head = original(directory, name, obj)
+        if name == "000.terminal":
+            now += 2_000_000
+        if name == "close":
+            now += journal.LIMIT_MS * 1_000_000
+        return head
+
+    monkeypatch.setattr(journal.io, "_write_new", delayed)
+    with journal.generated_session(root, **plan) as writer:
+        writer.start()
+        writer.running(1, 1)
+        writer.finish("FAILED", release=RELEASE)
+        receipt = writer.close()
+    assert json.loads((root / "000.commit").read_bytes())["commit_ms"] == 2
+    assert journal.inspect_closed(root, receipt, **plan)["status"] == "BUDGET_EXHAUSTED"
+
+
+def test_checkout_rejected(plan):
+    with pytest.raises(ValueError):
+        journal._private(Path(__file__).parent)
+
+
+def test_budget_denial_before_start_and_receipt_integrity(tmp_path, plan, monkeypatch):
+    root = tmp_path / "session"
+    now = 0
+    monkeypatch.setattr(journal, "_now", lambda: now)
+    with journal.generated_session(root, **plan) as writer:
+        now = (journal.LIMIT_MS - 1000) * 1_000_000
+        with pytest.raises(ValueError, match="budget"):
+            writer.start()
+        receipt = writer.close()
+    assert journal.inspect_closed(root, receipt, **plan)["not_started"] == 720
+    assert not (root / "000.start").exists()
+    with pytest.raises(ValueError, match="detached closure"):
+        journal.inspect_closed(root, dict(receipt, close_ms=1, status="INTERRUPTED"), **plan)
+    lock = root / "session.lock"
+    lock.unlink()
+    with pytest.raises(FileNotFoundError):
+        journal.inspect_closed(root, receipt, **plan)
+    assert not lock.exists()
+
+
+def test_reused_process_and_missing_release_block(tmp_path, plan):
+    with journal.generated_session(tmp_path / "reuse", **plan) as writer:
+        slot = writer.start()
+        writer.running(10, 1)
+        writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+        writer.start()
+        with pytest.raises(ValueError):
+            writer.running(10, 1)
+    with journal.generated_session(tmp_path / "missing", **plan) as writer:
+        slot = writer.start()
+        writer.running(10, 1)
+        with pytest.raises(ValueError):
+            writer.finish("COMPLETE", payload=worker(slot, plan["pins"]))
+        with pytest.raises(ValueError):
+            writer.close()

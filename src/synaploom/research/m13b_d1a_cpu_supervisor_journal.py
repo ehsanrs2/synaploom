@@ -73,8 +73,8 @@ def _read(root: Path, name: str) -> tuple[dict[str, Any], str]:
 
 
 @contextmanager
-def _lock(root: Path) -> Iterator[None]:
-    fd = os.open(root / "session.lock", os.O_RDWR | os.O_CREAT |
+def _lock(root: Path, *, create=True) -> Iterator[None]:
+    fd = os.open(root / "session.lock", os.O_RDWR | (os.O_CREAT if create else 0) |
                  os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
