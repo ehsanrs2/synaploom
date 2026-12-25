@@ -2,9 +2,9 @@
 
 > This file is the authoritative project memory. Update it in every PR that changes architecture, experiment status, accepted assumptions, or the next milestone.
 
-**Last updated:** 2026-10-26  
+**Last updated:** 2026-12-25  
 **Repository:** ehsanrs2/synaploom  
-**Current stage:** M1.3a scientific results remain frozen/inconclusive; follow-up batch-composition R&D, grouped sample routing and research-only checkpoint audit were merged through PR #27 on 2026-10-26. Controller-policy provenance v1 is proposed in a separate draft PR, not yet merged. Training/default-router replacement and full resume remain NO-GO.  
+**Current stage:** M1.3b D1-A preparation. Next is [A01a, private local outcome interface and generated tests](docs/SYNAPLOOM_EXECUTION_PLAN.md). Numerical design and trusted same-host custody design approved. Final protocol and scientific GPU execution remain pending. Sample routing is opt-in for inference/diagnostics. Controller-policy identity preflight merged in [PR #28](https://github.com/ehsanrs2/synaploom/pull/28). Default-router replacement, sample training and full resume remain NO-GO.  
 **Research status:** EXP-H1A-002 = INCONCLUSIVE; EXP-H1A-ORDER-001 = ORDER_SENSITIVE; EXP-H1A-EVALBATCH-001 = COMPLETE_NUMERICALLY_VALID / DIRECTION_FLIP_OBSERVED. The latter is descriptive measurement sensitivity, not proof of a batch-size interaction or benefit of progressive growth. The historical checkpoints were not saved; evaluation used a fresh paired cohort.
 
 ## 1. Project objective
@@ -490,3 +490,10 @@ The repository, not chat history, is the source of truth.
 - Owner explicitly approved keeping the outcome/attempt registration on the existing trusted owner host, without a separate human custodian. Model: OWNER_TRUSTED_LOCAL_AUDIT (design only). See docs/research/m13b_external_baselines/D1A_OWNER_LOCAL_CUSTODY_DECISION_V1.md and JSON. This supersedes the preceding independent-custodian next-action statement, not the CPU evidence review or prior scientific verdicts.
 - Private local result artifacts, no supported interim score display, prospective Git protocol commitment, complete attempt retention and closure-gated analysis remain required; no claim of independent custody, protection against the host administrator, cryptographic blinding or anti-rollback. Proposed private root is not created or qualified.
 - Next: minimal actual durable real-slot journal/local outcome interface, candidate pin and historical exclusion inventory review, then separately approved engineering GPU release/occupied budget qualification, D2/D3 review and final explicit protocol/GO. Numerical scope unchanged; no seeds, training, data access, GPU or analysis authorized. OWNER_LOCAL_CUSTODY_DESIGN_APPROVED / SCIENCE_GPU_NO_GO.
+
+## 2026-12-25 — Research roadmap and next decision
+
+- [Execution plan](docs/SYNAPLOOM_EXECUTION_PLAN.md) · [Persian guide](docs/ROADMAP_FA.md) · [Evidence review](docs/research/STRUCTURAL_LEARNING_REVIEW.md) · [Future study designs](docs/research/EXPERIMENT_DESIGN_GUIDE.md).
+- Begin at A01a using generated fixtures. A02 can reconcile history and proposed pins in parallel without sampling. A03 must resolve the CPU fixture versus candidate service stop-mode difference before relying on termination timing. The local custody decision of 2026-12-20 still governs.
+- A04/A05 preserve the current D1-A scope, reviews, approvals and closure rules. B01–D04 are planning proposals, including earlier optional replay research after a separate decision. No protocol, source runtime, authorization or historical verdict changed. No scientific seed, protected data, training or GPU used by this documentation work.
+- Status: OWNER_LOCAL_CUSTODY_DESIGN_APPROVED / SCIENCE_GPU_NO_GO.

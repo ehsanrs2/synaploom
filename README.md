@@ -6,6 +6,8 @@ SynapLoom is a research project exploring whether a neural system can learn cont
 
 > Project status: **M1 structural core and continual evaluation harness implemented. EXP-H1A-002 is numerically valid but INCONCLUSIVE; EXP-H1A-ORDER-001 is ORDER_SENSITIVE; EXP-H1A-EVALBATCH-001 completed with a descriptive DIRECTION_FLIP_OBSERVED classification. H1a benefit remains NOT ESTABLISHED.**
 
+**Current work (2026-12-25)** — M1.3b D1-A preparation. Start with [A01 in the execution plan](docs/SYNAPLOOM_EXECUTION_PLAN.md) or the [راهنمای فارسی](docs/ROADMAP_FA.md). The numerical design and local custody model are approved. Scientific GPU execution remains disabled.
+
 ## Development environment
 
 SynapLoom uses **uv** as the project package and environment manager.
@@ -96,7 +98,7 @@ EXP-H1A-001 produced all expected artifacts but 39/50 runs developed NaN/Inf, in
 
 EXP-H1A-STABILITY-001 selected lr=0.01 strictly from numerical validity: 0.03 passed 1/15 runs, while 0.01 passed 15/15; 0.003 was not run because the preregistered stop rule had already selected the first fully stable candidate.
 
-EXP-H1A-002 subsequently completed on fresh seeds 201..210: the registered overall result was INCONCLUSIVE. EXP-H1A-ORDER-001 completed with the descriptive ORDER_SENSITIVE classification. EXP-H1A-EVALBATCH-001 evaluated six batch sizes on shared model states from 20 fresh trajectories (seeds 401..410); its descriptive result was DIRECTION_FLIP_OBSERVED, with very small near-zero late-task effect sign changes. Neither sensitivity result revises EXP-H1A-002. Follow-up R&D established batch-composition dependence, an isolated sample-level correctness route and grouped CUDA execution. The opt-in inference/diagnostic RoutingSession, model-only checkpoint loader and full-envelope shadow audit have been merged through PR #27. These are research tools, **not a training adapter, verified scientific benefit or production-default replacement**. Controller-policy provenance and end-to-end trusted resumability remain gated; external RigL/NISPA-style controls and end-to-end CIFAR-100 remain future validation.
+EXP-H1A-002 subsequently completed on fresh seeds 201..210: the registered overall result was INCONCLUSIVE. EXP-H1A-ORDER-001 completed with the descriptive ORDER_SENSITIVE classification. EXP-H1A-EVALBATCH-001 evaluated six batch sizes on shared model states from 20 fresh trajectories (seeds 401..410); its descriptive result was DIRECTION_FLIP_OBSERVED, with very small near-zero late-task effect sign changes. Neither sensitivity result revises EXP-H1A-002. Follow-up R&D established batch-composition dependence, an isolated sample-level correctness route and grouped CUDA execution. The opt-in inference/diagnostic RoutingSession, model-only checkpoint loader and full-envelope shadow audit have been merged through PR #27. These are research tools, **not a training adapter, verified scientific benefit or production-default replacement**. Controller-policy identity preflight was merged in [PR #28](https://github.com/ehsanrs2/synaploom/pull/28). End-to-end trusted resumability remains gated; external RigL/NISPA-style controls and end-to-end CIFAR-100 remain future validation.
 
 ## Prior-work anchors
 
