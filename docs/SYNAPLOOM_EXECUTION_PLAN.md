@@ -50,6 +50,8 @@ uv run --locked pytest -q \
 
 ### A04 Formal decision before any science
 
+Internal preparation only — [D2 resources](research/m13b_external_baselines/D1A_D2_INTERNAL_RESOURCE_REVIEW_V1.md) and [D3 arithmetic](research/m13b_external_baselines/D1A_D3_INTERNAL_ARITHMETIC_REVIEW_V1.md). Formal decisions remain open.
+
 - [ ] **D2 — Methods reviewer.** Confirm the [fixed residual MLP](../src/synaploom/research/fixed_sparse_baseline.py) is adequate for an allocated-capacity contrast (1,172,226 vs 1,172,196 elements). Report enabled weights, mask storage, ideal MACs, dense masked kernels, optimizer work, elapsed time and peak memory separately. This implementation provides no RigL or NISPA ranking. Verify identical exposure, evaluation grouping and all count checks.
 - [ ] **D3 — Statistical reviewer.** Review fixed O0, mask, sampling with replacement and paired seed-to-result assumptions, missingness, exact count conversion, both-needed test, power risk and reporting. Independently reproduce boundary and extreme examples below. Resolve any material objection before a draw. A change requires a new prospective design and owner approval.
 - [ ] **D4 — Resource reviewer + owner.** Replay the full slot order with measured instrumented timing traces and conservative stress scenarios. Include every occupied interval. Test both possible arm timeouts near exhaustion and charge final closure. Publish feasibility, uncertainty and a stop decision. If infeasible, retain NO-GO and return to the owner for a new prospective choice.
