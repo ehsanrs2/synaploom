@@ -2,7 +2,7 @@
 
 **Revision 1 · 2026-12-25** | [فارسی](ROADMAP_FA.md) · [Milestones](ROADMAP.md) · [Evidence review](research/STRUCTURAL_LEARNING_REVIEW.md) · [Experiment designs](research/EXPERIMENT_DESIGN_GUIDE.md) · [Project state](../PROJECT_STATE.md)
 
-**Start at A01.** M1.3b D1-A is in preparation. The owner approved the numerical design and trusted local custody model. Public dispatch is disabled. **SCIENCE_GPU_NO_GO**. This plan authorizes no execution, scientific draw, protected evaluation, engineering GPU use, method change or earlier adoption of replay. The D1-A decisions below remain authoritative. All later studies, estimates and thresholds are proposals for prospective review.
+**Review A01 and continue A02.** M1.3b D1-A is in preparation. The owner approved the numerical design and trusted local custody model. Public dispatch is disabled. **SCIENCE_GPU_NO_GO**. This plan authorizes no execution, scientific draw, protected evaluation, engineering GPU use, method change or earlier adoption of replay. The D1-A decisions below remain authoritative. All later studies, estimates and thresholds are proposals for prospective review.
 
 **Completion has two levels.** Close the core research question with a reproducible positive, negative or unresolved result and a documented decision at C04. Proceed to a full multimodal research release at D04 only if the single-modality evidence earns that work. A justified stop produces a scoped report and working research package. Optional M6 work and operational deployment have separate acceptance tests.
 
@@ -19,11 +19,11 @@ Read the [approved design](research/m13b_external_baselines/D1A_OWNER_APPROVED_N
 
 ### A01 Local outcomes and durable journal
 
-- [ ] **A01a — Engineering.** Proposed first PR: a local outcome adapter and tests under `src/synaploom/research/` and `tests/unit/`. Start with generated payloads. Reuse the [journal](../src/synaploom/research/m13b_d1a_cpu_supervisor_journal.py), [slot validator](../src/synaploom/research/m13b_d1a_supervisor_contract.py) and [count observer](../src/synaploom/research/m13b_d1a_actual_cpu_training_path.py). Document the versioned schema and recovery table. No change to trainer, RNG or dispatch defaults.
+- [ ] **A01a — Engineering.** [Generated V1 implementation and recovery](research/m13b_external_baselines/D1A_LOCAL_JOURNAL_V1.md) cover a local outcome adapter and tests under `src/synaploom/research/` and `tests/unit/`. Start with generated payloads. Reuse the [journal](../src/synaploom/research/m13b_d1a_cpu_supervisor_journal.py), [slot validator](../src/synaploom/research/m13b_d1a_supervisor_contract.py) and [count observer](../src/synaploom/research/m13b_d1a_actual_cpu_training_path.py). Document the versioned schema and recovery table. No change to trainer, RNG or dispatch defaults.
 - [ ] **A01b — Engineering + owner review.** Exercise an exclusive session directory outside the checkout, restrictive access, single writer, durable START before dispatch, process identity, private payload, release evidence, durable terminal, then closure. Record time after durable writes. Keep raw counts, losses, logits, predictions and payloads out of logs, exceptions, CI and public artifacts. Only identity, time, status and private commitments belong in the control path. Local verification must leave external-custody flags false.
 - [ ] **A01c — Acceptance.** Test a complete generated 720-slot registry including duplicate draw values and alternating arm order. Require exact round trip and a separate post-closure analysis action. Reject pre-close reads, reordered or swapped slots, corrupt content, wrong source, partial writes, competing writers, disk exhaustion, clock reversal, lost supervisor, unverified release and over-budget closure. Crash at each durable boundary. Preserve blocked sessions, never repair or retry in place. Verify both public science entry points still reject before any data or device access.
 
-**Suggested first validation** from a clean checkout with the locked environment. The last path is the proposed new test module. These commands are for the future implementation PR. They exclude the opt-in live-host exercise.
+**Suggested first validation** from a clean checkout with the locked environment. This command excludes the opt-in live-host exercise.
 
 ```bash
 uv run --locked pytest -q \

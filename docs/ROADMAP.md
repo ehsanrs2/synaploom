@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current step (2026-12-25)** — M1.3b D1-A, **A01a** in the [execution plan](SYNAPLOOM_EXECUTION_PLAN.md). The plan tracks individual tasks, acceptance, owners by role and fallback decisions. This page tracks milestone scope. [راهنمای فارسی](ROADMAP_FA.md) · [Research review](research/STRUCTURAL_LEARNING_REVIEW.md) · [Study designs](research/EXPERIMENT_DESIGN_GUIDE.md).
+**Current step (2026-12-26)** — M1.3b D1-A, **A01 review and A02** in the [execution plan](SYNAPLOOM_EXECUTION_PLAN.md). The plan tracks individual tasks, acceptance, owners by role and fallback decisions. This page tracks milestone scope. [راهنمای فارسی](ROADMAP_FA.md) · [Research review](research/STRUCTURAL_LEARNING_REVIEW.md) · [Study designs](research/EXPERIMENT_DESIGN_GUIDE.md).
 
 | Execution sequence | Milestone | Scientific decision |
 |---|---|---|

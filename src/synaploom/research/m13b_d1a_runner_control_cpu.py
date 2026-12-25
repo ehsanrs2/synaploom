@@ -167,6 +167,11 @@ def synthetic_observation_from_events(slot_id: str,
     """
     if slot_id not in {x["slot_id"] for x in synthetic_registry()}:
         raise ValueError("only registered synthetic slots are accepted")
+    return {"kind": KIND, "slot_id": slot_id, **validated_counts(events)}
+
+
+def validated_counts(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate the exact observer stream without granting a slot identity."""
     if type(events) is not list or len(events) != 255:
         raise ValueError("expected 200 epoch plus 55 stage count events")
     stages, curves, steps = [], [], []
@@ -195,7 +200,7 @@ def synthetic_observation_from_events(slot_id: str,
         curves.append(curve)
         stages.append([consume("stage", stage, task, 0, (stage+1)*800)
                        for task in range(stage+1)])
-    return {"kind": KIND, "slot_id": slot_id, "stage_correct": stages,
+    return {"stage_correct": stages,
             "epoch_correct": curves, "epoch_steps": steps}
 
 

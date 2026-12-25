@@ -1,0 +1,295 @@
+"""Single-writer generated D1-A sessions. No launcher or live release witness."""
+from contextlib import contextmanager
+from copy import deepcopy
+import os
+from pathlib import Path
+import stat
+import time
+
+from synaploom.research import m13b_d1a_cpu_supervisor_journal as io
+from synaploom.research import m13b_d1a_supervisor_contract as contract
+from synaploom.research.m13b_d1a_local_outcomes import KIND, validate_payload, validate_pins
+from synaploom.research.m13b_d1a_runner_control_cpu import LIMIT_MS, TIMEOUT_MS, digest
+
+
+def _require(condition):
+    if not condition:
+        raise ValueError("local session blocked")
+
+
+def _private(root):
+    info = root.lstat()
+    _require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+             and info.st_uid == os.getuid())
+    checkout = Path(__file__).resolve().parents[3]
+    _require(not root.resolve().is_relative_to(checkout))
+
+
+def _plan(registry, population, expected_registry_sha256, pins, cleanup_commit_margin_ms):
+    slots = contract.bind_registry(registry, population=population,
+                                   expected_registry_sha256=expected_registry_sha256)
+    validate_pins(pins)
+    return slots, {"kind": KIND, "pins": pins, "registry_sha256": expected_registry_sha256,
+                   "draws": [s["seed"] for s in slots[::2]],
+                   "cleanup_commit_margin_ms": contract._margin(cleanup_commit_margin_ms)}
+
+
+def _identity(pid, start_ticks):
+    _require(contract._int(pid, 1) and contract._int(start_ticks, 1))
+    return {"pid": pid, "start_ticks": start_ticks}
+
+
+def _reason(slots, records, margin, elapsed):
+    if elapsed > LIMIT_MS:
+        return "BUDGET_EXHAUSTED"
+    if records and records[-1]["state"] != "COMPLETE":
+        return records[-1]["state"]
+    if len(records) == len(slots):
+        return "COMPLETE"
+    if elapsed + TIMEOUT_MS[slots[len(records)]["arm"]] + margin > LIMIT_MS:
+        return "BUDGET_EXHAUSTED"
+    return "INTERRUPTED"
+
+
+def _closure(manifest, records, elapsed, reason):
+    return digest(dict(kind=contract.KIND, registry_sha256=manifest["registry_sha256"],
+                       cleanup_commit_margin_ms=manifest["cleanup_commit_margin_ms"],
+                       records=records, close_ms=elapsed, close_reason=reason))
+
+
+def _now():
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+@contextmanager
+def generated_session(root: Path, **plan):
+    """Exclusive creation only. Use a fresh private directory outside Git."""
+    origin = _now()
+    slots, manifest = _plan(**deepcopy(plan))
+    root.mkdir(mode=0o700)
+    _private(root)
+    io._sync_dir(root.parent)
+    with io._lock(root):
+        writer = _Writer(root, origin, slots, manifest)
+        try:
+            yield writer
+        finally:
+            writer.phase = "BLOCKED"
+
+
+class _Writer:
+    def __init__(self, root, origin, slots, manifest):
+        self.root, self.origin, self.slots = root, origin, slots
+        self.manifest = manifest
+        self.margin = manifest["cleanup_commit_margin_ms"]
+        self.last = self.index = 0
+        self.records = []
+        self.seen = set()
+        self.head = io._write_new(root, "manifest", manifest)
+        self.phase = "READY"
+
+    def _enter(self, *allowed):
+        phase, self.phase = self.phase, "BLOCKED"
+        _require(phase in allowed)
+
+    def _time(self):
+        elapsed = _now() - self.origin
+        _require(elapsed >= self.last)
+        self.last = elapsed
+        return (elapsed + 999_999) // 1_000_000
+
+    def _append(self, event, **fields):
+        self.head = io._write_new(self.root, f"{self.index:03}.{event}",
+                                  {"prior": self.head, **fields})
+
+    def start(self):
+        self._enter("READY")
+        _require(self.index < len(self.slots))
+        slot = self.slots[self.index]
+        self.start_ms = self._time()
+        if self.start_ms + TIMEOUT_MS[slot["arm"]] + self.margin > LIMIT_MS:
+            self.phase = "STOPPED"
+            raise ValueError("insufficient remaining occupied budget")
+        self.deadlines = contract.slot_deadlines(
+            slot["arm"], start_ms=self.start_ms, cleanup_commit_margin_ms=self.margin)
+        self._append("start", slot=slot, start_ms=self.start_ms)
+        _require(self._time() < self.deadlines["worker_deadline_ms"])
+        self.phase = "STARTED"
+        return slot.copy()
+
+    def running(self, pid, start_ticks):
+        self._enter("STARTED")
+        self.process = _identity(pid, start_ticks)
+        _require((pid, start_ticks) not in self.seen)
+        self.seen.add((pid, start_ticks))
+        self._append("running", process=self.process, running_ms=self._time())
+        self.phase = "RUNNING"
+
+    def finish(self, state, *, payload=None, release=None):
+        """Generated observer declaration. No inference of real device release."""
+        self._enter("RUNNING")
+        end = self._time()
+        _require(state in ("COMPLETE", *contract.FAILURES))
+        slot = self.slots[self.index]
+        outcome = None
+        if state == "COMPLETE":
+            _require(end <= self.deadlines["worker_deadline_ms"])
+            validate_payload(slot, self.manifest["pins"], payload)
+            outcome = io._write_new(self.root, f"{self.index:03}.private",
+                                    {"prior": self.head, "slot": slot, "payload": payload})
+        else:
+            _require(payload is None)
+        if state == "UNKNOWN_RELEASE":
+            _require(release is None)
+            observed = evidence = None
+        else:
+            _require(contract._sha(release))
+            observed = self._time()
+            self._append("release", process=self.process, observation_sha256=release,
+                         release_ms=observed)
+            evidence = self.head
+        record = dict(slot_id=slot["slot_id"], state=state, start_ms=self.start_ms,
+                      worker_end_ms=end, release_ms=observed,
+                      release_evidence_sha256=evidence, sealed_outcome_sha256=outcome)
+        self._append("terminal", record=record)
+        record["commit_ms"] = self._time()
+        self._append("commit", commit_ms=record["commit_ms"])
+        _require(self._time() <= self.deadlines["terminal_commit_deadline_ms"])
+        self.records.append(record)
+        self.index += 1
+        self.phase = "READY" if state == "COMPLETE" else "STOPPED"
+
+    def close(self):
+        """Retain the returned detached receipt separately. Lost receipt blocks release."""
+        self._enter("READY", "STOPPED")
+        head = io._write_new(self.root, "close", {"prior": self.head, "started": self.index})
+        elapsed = self._time()
+        status = _reason(self.slots, self.records, self.margin, elapsed)
+        return {"head": head, "close_ms": elapsed, "status": status,
+                "not_started": len(self.slots) - self.index,
+                "closure_sha256": _closure(self.manifest, self.records, elapsed, status)}
+
+
+def _read(root, name):
+    info = (root / name).lstat()
+    _require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+             and info.st_uid == os.getuid() and info.st_nlink == 1)
+    return io._read(root, name)
+
+
+def _verify(root, receipt, plan):
+    slots, manifest = _plan(**plan)
+    actual, head = _read(root, "manifest")
+    _require(digest(actual) == digest(manifest))
+    close, close_head = _read(root, "close")
+    started = close["started"]
+    _require(contract._int(started) and started <= len(slots))
+    records, private, seen = [], [], set()
+    names = {"manifest", "session.lock", "close"}
+
+    def take(event):
+        nonlocal head
+        name = f"{i:03}.{event}"
+        names.add(name)
+        value, new_head = _read(root, name)
+        _require(value.pop("prior") == head)
+        head = new_head
+        return value
+
+    for i, slot in enumerate(slots[:started]):
+        start = take("start")
+        _require(set(start) == {"slot", "start_ms"} and digest(start["slot"]) == digest(slot))
+        running = take("running")
+        process = _identity(**running["process"])
+        identity = (process["pid"], process["start_ticks"])
+        _require(identity not in seen)
+        seen.add(identity)
+        _require(set(running) == {"process", "running_ms"} and contract._int(running["running_ms"]))
+        prior = head
+        release = None
+        if (root / f"{i:03}.release").exists():
+            release = take("release")
+            _require(set(release) == {"process", "observation_sha256", "release_ms"}
+                     and digest(release["process"]) == digest(process)
+                     and contract._sha(release["observation_sha256"]))
+        evidence = head if release else None
+        terminal = take("terminal")
+        commit = take("commit")
+        rec = terminal["record"]
+        _require(set(terminal) == {"record"} and set(commit) == {"commit_ms"}
+                 and "commit_ms" not in rec and rec["start_ms"] == start["start_ms"]
+                 and contract._int(start["start_ms"])
+                 and rec["start_ms"] <= running["running_ms"] <= rec["worker_end_ms"]
+                 and rec["release_evidence_sha256"] == evidence
+                 and rec["release_ms"] == (release and release["release_ms"]))
+        records.append({**rec, **commit})
+        if rec["state"] == "COMPLETE":
+            name = f"{i:03}.private"
+            names.add(name)
+            private.append((name, prior, slot, rec["sealed_outcome_sha256"]))
+
+    _require(names == set(os.listdir(root)) and close == {"prior": head, "started": started})
+    elapsed, reason = receipt["close_ms"], receipt["status"]
+    _require(receipt == {"head": close_head, "close_ms": elapsed, "status": reason,
+                         "not_started": len(slots) - started,
+                         "closure_sha256": receipt["closure_sha256"]})
+    report = contract.verify_closed(
+        **{k: v for k, v in plan.items() if k != "pins"}, records=records,
+        close_ms=elapsed, close_reason=reason, expected_closure_sha256=receipt["closure_sha256"])
+    return report, private
+
+
+@contextmanager
+def _existing(root):
+    _private(root)
+    info = (root / "session.lock").lstat()
+    _require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+             and info.st_uid == os.getuid() and info.st_nlink == 1 and info.st_size == 0)
+    with io._lock(root, create=False):
+        yield
+
+
+def inspect_closed(root, receipt, **plan):
+    """Control records only, even after success."""
+    with _existing(root):
+        return _verify(root, receipt, plan)[0]
+
+
+def release_generated(root, receipt, **plan):
+    """Explicit post-close action. Never stream a partial result."""
+    try:
+        with _existing(root):
+            report, private = _verify(root, receipt, plan)
+            _require(report["complete_within_declared_budget"])
+            results = []
+            for name, prior, slot, expected in private:
+                value, actual = _read(root, name)
+                _require(expected == actual and set(value) == {"prior", "slot", "payload"}
+                         and prior == value["prior"] and digest(value["slot"]) == digest(slot))
+                validate_payload(slot, plan["pins"], value["payload"])
+                results.append(value["payload"])
+            return results
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        pass
+    raise ValueError("local session blocked")
+
+
+def inspect_interruption(root, **plan):
+    """Conservative inventory only. An existing START consumes the attempt.
+
+    No verification of later events, release or payloads, even if present.
+    Gaps and ambiguous START contents block attribution.
+    """
+    with _existing(root):
+        slots, manifest = _plan(**plan)
+        actual, _ = _read(root, "manifest")
+        _require(digest(actual) == digest(manifest))
+        starts = sorted(root.glob("*.start"))
+        _require(len(starts) <= len(slots))
+        for i, path in enumerate(starts):
+            _require(path.name == f"{i:03}.start")
+            record, _ = _read(root, path.name)
+            _require(digest(record["slot"]) == digest(slots[i]))
+        return {"status": "BLOCKED", "started": len(starts),
+                "not_started": len(slots) - len(starts), "retry_allowed": False,
+                "analysis_authorized": False, "science_executable": False}
