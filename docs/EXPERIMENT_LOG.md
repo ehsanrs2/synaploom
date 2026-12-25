@@ -512,3 +512,26 @@ Historical paths above identify retained evidence, not paths to reuse; a new fix
 ### D1-A prospective custody decision — 2026-12-20 (no execution)
 
 The owner approved trusted same-host local registration and outcome custody, without mandatory independent human/key custody. See [decision record](research/m13b_external_baselines/D1A_OWNER_LOCAL_CUSTODY_DECISION_V1.md). No outcome was generated or inspected; no experiment parameters or prior results changed. Local custody must be implemented and qualified before future execution.
+
+## 2026-12-26 · A03b generated full-width CPU engineering probe
+
+This probe measures the witnessed CPU path and tests the private envelope shape. No scientific trajectories, protected inputs, score release, sampling or GPU time. No systemd, file custody, live release or full occupied-budget qualification in this probe.
+
+Python 3.11.17, torch 2.14.1+cpu, i7-14700K. Use the CI environment procedure, then run the following from the checkout in a shell with GNU time installed. For this host the environment was selected with `UV_PROJECT_ENVIRONMENT`. A synthetic 128 × 512 linear forward, finite check and weight-gradient microbenchmark took median 19.455, 10.860, 6.919 and 10.528 ms for 80 iterations at 1, 2, 4 and 6 threads respectively. Selected four threads for both arms. This does not establish optimal end-to-end throughput.
+
+```bash
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+for arm in progressive_reserve fixed_sparse_mlp
+do
+  /usr/bin/time -f 'wall=%e max_rss_kib=%M' uv run --no-sync python experiments/scripts/m13b_d1a_generated_cpu.py "$arm" || break
+done
+```
+
+The generated fixture expands the existing eight features into 64 deterministically scaled blocks, engineering seed 13, O0, full H1a2 dimensions and training schedule. Each fresh process checked 8,000 optimizer hooks, 1,020 evaluation batches, all 255 ordered count events, row identities and the arm-specific mask or recruitment schedule. Both batch chains were `384747b934d4979a6e23478eff05d24c6ec9a85a4b0a856b12e1288d8e0c4406`. The fixed mask matched the reviewed candidate. Observed once each while other CPU tests and dependency downloads were running.
+
+| Arm | In-process seconds | Command wall seconds | Peak RSS KiB |
+|---|---:|---:|---:|
+| Progressive | 65.1942 | 66.36 | 789160 |
+| Fixed | 103.9824 | 105.17 | 820384 |
+
+**Engineering pass only.** No generalization to natural features, speed advantage, GPU timing, deterministic repeats or final supervision. A negative test exposed acceptance of a NaN in the observed stage triangle. The witness now rejects it while leaving undefined future cells alone. Missing post-step hook and reordered evaluation examples also fail closed.

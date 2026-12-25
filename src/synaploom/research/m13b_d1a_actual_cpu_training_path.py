@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -76,9 +77,15 @@ def _generated_partition(n: int, split: int) -> tuple[torch.Tensor, torch.Tensor
     return features, labels
 
 
-def _stream() -> tuple[ContinualStream, dict[str, Any], dict[str, tuple[torch.Tensor, torch.Tensor]]]:
+def _stream(*, full_width=False) -> tuple[ContinualStream, dict[str, Any], dict[str, tuple[torch.Tensor, torch.Tensor]]]:
     parts = {"train": _generated_partition(50_000, 1),
              "eval": _generated_partition(10_000, 2)}
+    if full_width:
+        # Repeat each generated row across 64 blocks with deterministic scales.
+        # Exercises the frozen input shape without claiming natural feature statistics.
+        scales = torch.arange(1, 65, dtype=torch.float32) / 64
+        parts = {split: ((x[:, None, :] * scales[None, :, None]).flatten(1), y)
+                 for split, (x, y) in parts.items()}
     tasks, manifest = [], {"kind": KIND, "partitions": {}, "tasks": []}
     for split, (x, y) in parts.items():
         manifest["partitions"][split] = {
@@ -219,7 +226,8 @@ class _Witness:
                 or self.mask_passes != (STEPS if self.mask_digest is not None else 0)):
             raise ValueError("incomplete actual training/evaluation evidence")
         for (s,t), count in self.stage_counts.items():
-            if abs(float(result.accuracy_matrix[s,t])-count/1000) > 1e-7:
+            accuracy = float(result.accuracy_matrix[s,t])
+            if not isfinite(accuracy) or abs(accuracy-count/1000) > 1e-7:
                 raise ValueError("stage count disagrees with actual result matrix")
         for (s,e), count in self.epoch_counts.items():
             if result.current_task_learning_curves[s][e-1]["accuracy"] != count/1000:
