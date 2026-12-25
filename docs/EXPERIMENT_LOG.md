@@ -535,3 +535,9 @@ The generated fixture expands the existing eight features into 64 deterministica
 | Fixed | 103.9824 | 105.17 | 820384 |
 
 **Engineering pass only.** No generalization to natural features, speed advantage, GPU timing, deterministic repeats or final supervision. A negative test exposed acceptance of a NaN in the observed stage triangle. The witness now rejects it while leaving undefined future cells alone. Missing post-step hook and reordered evaluation examples also fail closed.
+
+## 2026-12-26 · A03a user-service stop policy
+
+Current host, generated CPU process tree only. The candidate now selects the exercised `TimeoutStopFailureMode=terminate`, `KillSignal=SIGTERM`, `KillMode=control-group`, `FinalKillSignal=SIGKILL`. This permits graceful termination before escalation. The prior candidate `kill` mode can send the final signal immediately on timeout. See [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#TimeoutStartFailureMode=). Reserve the entire stop window plus verified cleanup and commit time. No scientific margin is set.
+
+With `SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1`, the supervisor contract and systemd test modules passed all 15 tests in 10.91 s, including supervisor SIGKILL with a live tree. A separate [manual fixture](../experiments/scripts/m13b_d1a_systemd_cpu_qualification.py) recorded START at 4 ms, running at 90 ms, terminal observation at 4,383 ms and close at 4,392 ms with a 4,000 ms runtime and 300 ms grace. Result TIMEOUT_TREE_RELEASE_PASS. Both process identities disappeared and the cgroup was removed or empty. Close SHA-256 `82115b25d9213d9e5414abf1061a8c96f550824583168124c3ee0c07d4b348eb`. The regression compares candidate properties except arm-specific runtime against the emitted CPU unit. Test the complete real worker unit separately. No GPU release or scientific admission follows.
