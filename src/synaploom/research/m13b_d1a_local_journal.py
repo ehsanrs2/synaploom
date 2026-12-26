@@ -66,6 +66,7 @@ def generated_session(root: Path, **plan):
     """Exclusive creation only. Use a fresh private directory outside Git."""
     origin = _now()
     slots, manifest = _plan(**deepcopy(plan))
+    _require(not root.resolve().is_relative_to(Path(__file__).resolve().parents[3]))
     root.mkdir(mode=0o700)
     _private(root)
     io._sync_dir(root.parent)
@@ -255,6 +256,13 @@ def inspect_closed(root, receipt, **plan):
         return _verify(root, receipt, plan)[0]
 
 
+def _check_pair(previous, payload):
+    # Slots are bound to alternating pairs before any private file is read.
+    if len(previous) % 2:
+        _require(previous[-1]["batch_evidence_chain_sha256"]
+                 == payload["batch_evidence_chain_sha256"])
+
+
 def release_generated(root, receipt, **plan):
     """Explicit post-close action. Never stream a partial result."""
     try:
@@ -267,7 +275,9 @@ def release_generated(root, receipt, **plan):
                 _require(expected == actual and set(value) == {"prior", "slot", "payload"}
                          and prior == value["prior"] and digest(value["slot"]) == digest(slot))
                 validate_payload(slot, plan["pins"], value["payload"])
-                results.append(value["payload"])
+                payload = value["payload"]
+                _check_pair(results, payload)
+                results.append(payload)
             return results
     except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
         pass

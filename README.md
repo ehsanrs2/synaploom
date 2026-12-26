@@ -6,7 +6,7 @@ SynapLoom is a research project exploring whether a neural system can learn cont
 
 > Project status: **M1 structural core and continual evaluation harness implemented. EXP-H1A-002 is numerically valid but INCONCLUSIVE; EXP-H1A-ORDER-001 is ORDER_SENSITIVE; EXP-H1A-EVALBATCH-001 completed with a descriptive DIRECTION_FLIP_OBSERVED classification. H1a benefit remains NOT ESTABLISHED.**
 
-**Current work (2026-12-25)** — M1.3b D1-A preparation. Start with [A01 in the execution plan](docs/SYNAPLOOM_EXECUTION_PLAN.md) or the [راهنمای فارسی](docs/ROADMAP_FA.md). The numerical design and local custody model are approved. Scientific GPU execution remains disabled.
+**Current work (2026-12-26)** — M1.3b D1-A preparation. Check [A01 review and pending A02 inputs in the execution plan](docs/SYNAPLOOM_EXECUTION_PLAN.md) or the [راهنمای فارسی](docs/ROADMAP_FA.md). The [RTX 3060 engineering results](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) cover generated data only. The numerical design and local custody model are approved. Scientific GPU execution remains disabled.
 
 ## Development environment
 
