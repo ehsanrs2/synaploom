@@ -108,6 +108,8 @@ class _Writer:
         _require(self.index < len(self.slots))
         slot = self.slots[self.index]
         self.start_ms = self._time()
+        self.start_ns = self.last
+        self.timeout_ns = TIMEOUT_MS[slot["arm"]] * 1_000_000
         if self.start_ms + TIMEOUT_MS[slot["arm"]] + self.margin > LIMIT_MS:
             self.phase = "STOPPED"
             raise ValueError("insufficient remaining occupied budget")
@@ -128,13 +130,22 @@ class _Writer:
 
     def finish(self, state, *, payload=None, release=None):
         """Generated observer declaration. No inference of real device release."""
+        # Keep payloads out of exception contexts and journal traceback locals.
+        try:
+            return self._finish(state, payload, release)
+        except Exception:
+            self.phase = "BLOCKED"
+        del payload
+        raise ValueError("local session blocked")
+
+    def _finish(self, state, payload, release):
         self._enter("RUNNING")
         end = self._time()
         _require(state in ("COMPLETE", *contract.FAILURES))
         slot = self.slots[self.index]
         outcome = None
         if state == "COMPLETE":
-            _require(end <= self.deadlines["worker_deadline_ms"])
+            _require(self.last - self.start_ns <= self.timeout_ns)
             validate_payload(slot, self.manifest["pins"], payload)
             outcome = io._write_new(self.root, f"{self.index:03}.private",
                                     {"prior": self.head, "slot": slot, "payload": payload})
@@ -155,7 +166,8 @@ class _Writer:
         self._append("terminal", record=record)
         record["commit_ms"] = self._time()
         self._append("commit", commit_ms=record["commit_ms"])
-        _require(self._time() <= self.deadlines["terminal_commit_deadline_ms"])
+        self._time()  # charge the durable commit, including directory fsync
+        _require(self.last - self.start_ns <= self.timeout_ns + self.margin * 1_000_000)
         self.records.append(record)
         self.index += 1
         self.phase = "READY" if state == "COMPLETE" else "STOPPED"
@@ -266,40 +278,62 @@ def _check_pair(previous, payload):
 def release_generated(root, receipt, **plan):
     """Explicit post-close action. Never stream a partial result."""
     try:
-        with _existing(root):
-            report, private = _verify(root, receipt, plan)
-            _require(report["complete_within_declared_budget"])
-            results = []
-            for name, prior, slot, expected in private:
-                value, actual = _read(root, name)
-                _require(expected == actual and set(value) == {"prior", "slot", "payload"}
-                         and prior == value["prior"] and digest(value["slot"]) == digest(slot))
-                validate_payload(slot, plan["pins"], value["payload"])
-                payload = value["payload"]
-                _check_pair(results, payload)
-                results.append(payload)
-            return results
-    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        return _release_generated(root, receipt, plan)
+    except Exception:
         pass
     raise ValueError("local session blocked")
+
+
+def _release_generated(root, receipt, plan):
+    with _existing(root):
+        report, private = _verify(root, receipt, plan)
+        _require(report["complete_within_declared_budget"])
+        results = []
+        for name, prior, slot, expected in private:
+            value, actual = _read(root, name)
+            _require(expected == actual and set(value) == {"prior", "slot", "payload"}
+                     and prior == value["prior"] and digest(value["slot"]) == digest(slot))
+            validate_payload(slot, plan["pins"], value["payload"])
+            payload = value["payload"]
+            _check_pair(results, payload)
+            results.append(payload)
+        return results
 
 
 def inspect_interruption(root, **plan):
     """Conservative inventory only. An existing START consumes the attempt.
 
-    No verification of later events, release or payloads, even if present.
-    Gaps and ambiguous START contents block attribution.
+    Check attribution, without reading private outcomes or certifying release.
+    Gaps, orphan records and ambiguous START contents block attribution.
     """
     with _existing(root):
         slots, manifest = _plan(**plan)
-        actual, _ = _read(root, "manifest")
+        actual, prior = _read(root, "manifest")
         _require(digest(actual) == digest(manifest))
-        starts = sorted(root.glob("*.start"))
+        names = set(os.listdir(root))
+        starts = sorted(name for name in names if name.endswith(".start"))
         _require(len(starts) <= len(slots))
-        for i, path in enumerate(starts):
-            _require(path.name == f"{i:03}.start")
-            record, _ = _read(root, path.name)
-            _require(digest(record["slot"]) == digest(slots[i]))
+        allowed = {"manifest", "session.lock", "close"}
+        last = 0
+        for i, name in enumerate(starts):
+            _require(name == f"{i:03}.start")
+            allowed.update(f"{i:03}.{event}" for event in
+                           ("start", "running", "private", "release", "terminal", "commit"))
+            if i:
+                commit, prior = _read(root, f"{i-1:03}.commit")
+                _require(contract._int(commit.get("commit_ms")) and last <= commit["commit_ms"])
+                last = commit["commit_ms"]
+            record, _ = _read(root, name)
+            _require(set(record) == {"prior", "slot", "start_ms"} and record["prior"] == prior
+                     and digest(record["slot"]) == digest(slots[i])
+                     and contract._int(record["start_ms"], last))
+            last = record["start_ms"]
+            contract.slot_deadlines(slots[i]["arm"], start_ms=last,
+                                    cleanup_commit_margin_ms=manifest["cleanup_commit_margin_ms"])
+        _require(names <= allowed)
+        if "close" in names:
+            close, _ = _read(root, "close")
+            _require(contract._int(close.get("started")) and close["started"] == len(starts))
         return {"status": "BLOCKED", "started": len(starts),
                 "not_started": len(slots) - len(starts), "retry_allowed": False,
                 "analysis_authorized": False, "science_executable": False}

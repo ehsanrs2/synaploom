@@ -26,4 +26,8 @@ Use `generated_session` with an absent directory under a private parent outside 
 | Close without detached receipt, late close, partial registry or invalid private file | Block the entire release. |
 | Complete 720-slot generated replay with matching receipt | Explicit generated read only. All science and external verification flags stay false. |
 
+Recovery rejects orphan records, unknown file names, a mismatched close count and malformed STARTs. Each START must link to the manifest or preceding commit and fit the remaining reservation. Inventory never opens private files. A trusted local audit cannot detect the loss of an entire suffix when no evidence of it remains.
+
+The writer checks elapsed nanoseconds from START through successful worker completion and through the final commit sync. V1 retains rounded-up milliseconds for replay. Replay alone cannot recover sub-millisecond timing. Private write and release errors discard the inner exception and payload-bearing journal frames. The caller must also avoid capturing local variables or logging private inputs.
+
 Run `uv run --locked pytest tests/unit/test_m13b_d1a_local_outcomes.py` on Linux with a private pytest temporary directory outside Git. Fault tests use a fresh writer process and SIGKILL immediately after each durable write from manifest through close. A different process verifies the leftover inventory, lock release and permanent block. They do not simulate a hardware power loss.

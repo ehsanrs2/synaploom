@@ -556,3 +556,9 @@ The repository, not chat history, is the source of truth.
 
 - [#89](https://github.com/ehsanrs2/synaploom/pull/89) head `5abe919` records admission. The [seed-only command](docs/research/m13b_external_baselines/D1A_WITNESSED_FULLWIDTH_WORKER_AND_SEED_AUDIT_V1.md#4-private-history-reconciliation--2026-12-26) reproduced the candidate population digest with generated overlapping IDs. Review of tracked seed literals through this revision found no additional in-range reservation. This cannot establish completeness for manual work or previous hosts.
 - Next reconcile the owner's consolidated declaration and review any unknown history and reservation policy before freezing. Retain the declaration privately. No draw, optimizer steps or additional GPU use. SCIENCE_GPU_NO_GO.
+
+## 2026-12-26 · A01 generated recovery corrections
+
+- [#89](https://github.com/ehsanrs2/synaploom/pull/89) merged at `aff30f5` after [CI](https://github.com/ehsanrs2/synaploom/actions/runs/51993827078). The fetched tree matched the reviewed branch. [#90](https://github.com/ehsanrs2/synaploom/pull/90) head `db17a55` adds seed reconciliation.
+- Internal review found three [journal](docs/research/m13b_external_baselines/D1A_LOCAL_JOURNAL_V1.md) gaps. Recovery now rejects ambiguous attempt inventories. Private write and release errors discard payload-bearing journal frames. Exact elapsed time checks reject a one-nanosecond overrun through durable commit. Ten new negative cases reproduced failures before correction. The five focused CPU modules passed 95 tests after correction.
+- Next connect the generated journal to exact post-closure paired reporting and recheck affected source pins on merged main. Owner review, historical reconciliation and live supervision remain open. No additional GPU use or scientific execution.
