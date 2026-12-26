@@ -8,31 +8,14 @@ os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 import torch
 
-from synaploom.protocols.h1a2 import h1a2_protocol
 from synaploom.research import m13b_d1a_actual_cpu_training_path as path
-from synaploom.research.m13b_d1a_fullwidth_worker import REVIEWED_MASK_CANDIDATE
-from synaploom.research.m13b_d1a_local_outcomes import validate_payload
+from synaploom.research.m13b_d1a_generated_probe import _generated_payload
 
 
 def qualify(arm):
     started = time.monotonic_ns()
     torch.use_deterministic_algorithms(True)
-    source = path.source_inventory()
-    stream, manifest, parts = path._stream(full_width=True)
-    rows = path._digest(manifest)
-    # Generated partition identity only. Never use the protected snapshot pin.
-    pins = dict(source_inventory_sha256=path._digest(source),
-                original_row_manifest_sha256=rows, admitted_row_manifest_sha256=rows,
-                feature_sha256=path._digest(manifest["partitions"]),
-                fixed_mask_sha256=REVIEWED_MASK_CANDIDATE)
-    evidence = path._run_witnessed_trajectory(
-        arm, stream=stream, manifest=manifest, parts=parts, proto=h1a2_protocol(),
-        seed=path.SEED, device="cpu", expected_source=source,
-        expected_mask=REVIEWED_MASK_CANDIDATE)
-    identity = dict(arm=arm, seed=path.SEED)
-    validate_payload(identity, pins, dict(evidence, **identity,
-                     admitted_row_manifest_sha256=rows, feature_sha256=pins["feature_sha256"],
-                     science_executable=False))
+    evidence = _generated_payload(arm, device="cpu")
     return {"kind": "D1A_GENERATED_FULLWIDTH_CPU_V1", "arm": arm,
             "elapsed_ns": time.monotonic_ns() - started, "threads": torch.get_num_threads(),
             "actual_optimizer_post_hooks": evidence["actual_optimizer_post_hooks"],
