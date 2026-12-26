@@ -27,7 +27,7 @@ def plan():
                 cleanup_commit_margin_ms=5000)
 
 
-def worker(slot, pins):
+def worker(slot, pins, *, final_gain=0, late_gain=0):
     events = []
     for s in range(10):
         for e in range(1, 21):
@@ -38,7 +38,12 @@ def worker(slot, pins):
                                epoch=0, global_step=800*(s + 1)))
     head = sha256(b"synaploom/m13b/d1a/live-counts/v1\0").hexdigest()
     for i, event in enumerate(events):
-        event.update(batch_size=256, examples=1000, correct=i)
+        correct = i
+        if event["phase"] == "stage" and event["stage"] == 9:
+            correct += final_gain
+        if event["phase"] == "epoch" and event["stage"] >= 8:
+            correct += late_gain
+        event.update(batch_size=256, examples=1000, correct=correct)
         head = contract.digest({"prior": head, "event": event})
     fixed = slot["arm"] == contract.ARMS[1]
     return dict(pins, arm=slot["arm"], seed=slot["seed"], science_executable=False,
@@ -67,18 +72,27 @@ def test_worker_rejects_wrong_evidence(plan, key, bad):
     assert "private-marker" not in str(exc.value)
 
 
-def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys):
+def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys, monkeypatch):
     root = tmp_path / "session"
     slots = plan["registry"]["slots"]
-    arms = {slot["arm"]: worker(slot, plan["pins"]) for slot in slots[:2]}
+    progressive = worker(slots[0], plan["pins"], final_gain=10, late_gain=5)
+    fixed = worker(slots[1], plan["pins"])
+    expected_payloads = [progressive if slot["arm"] == contract.ARMS[0] else fixed
+                         for slot in slots]
+    # Distinguishable arithmetic fixtures even with duplicate registry IDs.
+    # Indices 3 and 4 are consecutive progressive slots in opposite pair orders.
+    expected_payloads[3] = worker(slots[3], plan["pins"], final_gain=-10, late_gain=15)
+    expected_payloads[4] = worker(slots[4], plan["pins"], final_gain=30, late_gain=-5)
     with journal.generated_session(root, **plan) as writer:
         for i, expected in enumerate(slots):
             slot = writer.start()
             assert slot == expected
             writer.running(1000+i, 2000+i)
-            writer.finish("COMPLETE", payload=arms[slot["arm"]], release=RELEASE)
+            writer.finish("COMPLETE", payload=expected_payloads[i], release=RELEASE)
         with pytest.raises(ValueError):
             journal.release_generated(root, {}, **plan)
+        with pytest.raises(ValueError):
+            journal.analyze_generated(root, {}, **plan)
         receipt = writer.close()
     report = journal.inspect_closed(root, receipt, **plan)
     assert report["completed"] == 720 and report["not_started"] == 0
@@ -90,7 +104,28 @@ def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys):
         assert path.stat().st_mode & 0o777 == 0o600
         if path.suffix != ".private":
             assert b"correct" not in path.read_bytes()
-    assert journal.release_generated(root, receipt, **plan) == [arms[s["arm"]] for s in slots]
+    assert journal.release_generated(root, receipt, **plan) == expected_payloads
+    analysis = journal.analyze_generated(root, receipt, **plan)
+    assert analysis["status"] == "GENERATED_IUT_ONLY"
+    assert analysis["closure_sha256"] == receipt["closure_sha256"]
+    assert analysis["registry_sha256"] == plan["expected_registry_sha256"]
+    assert not analysis["science_executable"] and not analysis["analysis_authorized"]
+    assert analysis["scientific_claim"] == "NONE"
+    final, late = (analysis["endpoints"][key] for key in journal.control.METRICS)
+    # Opposite deviations cancel in each arm mean, but change the indexed sequence.
+    assert final["arm_means"] == dict(zip(contract.ARMS, ("519/2000", "499/2000")))
+    assert late["arm_means"] == dict(zip(contract.ARMS, ("9/40", "11/50")))
+    for metric, gain, exceptions in ((final, "1/100", ["-1/100", "3/100"]),
+                                     (late, "1/200", ["3/200", "-1/200"])):
+        assert metric["differences_by_draw_index"] == [gain, *exceptions] + [gain] * 357
+        assert metric["mean_difference"] == gain
+    assert final["reject_positive_null"] and not late["reject_positive_null"]
+    assert not analysis["both_reject"]
+
+    def forbidden(**kwargs):
+        pytest.fail("computed an endpoint before complete evidence validation")
+
+    monkeypatch.setattr(journal.control, "count_endpoints", forbidden)
     with pytest.raises(ValueError):
         journal.release_generated(root, dict(receipt, close_ms=journal.LIMIT_MS + 1), **plan)
     for name, other in [("000.start", "001.start"), ("000.terminal", "001.terminal"),
@@ -99,7 +134,10 @@ def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys):
         original = path.read_bytes()
         path.write_bytes((root / other).read_bytes() if other else b'{"private-marker":')
         with pytest.raises(ValueError, match="session blocked") as exc:
-            journal.release_generated(root, receipt, **plan)
+            if other:
+                journal.release_generated(root, receipt, **plan)
+            else:
+                journal.analyze_generated(root, receipt, **plan)
         assert_private_error(exc.value)
         path.write_bytes(original)  # isolated test mutation only
     assert capsys.readouterr() == ("", "")
@@ -111,7 +149,7 @@ def assert_private_error(error):
     while trace:
         frame = trace.tb_frame
         if frame.f_globals["__name__"] == journal.__name__:
-            assert {"payload", "value", "results"}.isdisjoint(frame.f_locals)
+            assert {"payload", "payloads", "pairs", "value", "results"}.isdisjoint(frame.f_locals)
         trace = trace.tb_next
 
 
@@ -221,6 +259,8 @@ def test_failure_retained_no_retry(tmp_path, plan, state):
     assert report["not_started"] == 719 and report["status"] == state
     with pytest.raises(ValueError):
         journal.release_generated(root, receipt, **plan)
+    with pytest.raises(ValueError):
+        journal.analyze_generated(root, receipt, **plan)
     with pytest.raises(FileExistsError), journal.generated_session(root, **plan):
         pass
 

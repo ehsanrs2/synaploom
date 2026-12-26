@@ -16,6 +16,12 @@ Use `generated_session` with an absent directory under a private parent outside 
 
 `inspect_closed` checks control evidence without opening outcomes. Only the separate `release_generated` action validates all private files and returns them together after complete within-budget replay. Within each indexed pair the batch evidence chains must agree. Different pairs may have different chains. A digest does not verify a live device, model, process or batch observation. A03 must supply those checks. No credential, protection against an administrator or human review is implied.
 
+## Generated post-closure analysis
+
+The explicit `analyze_generated(root, receipt, **plan)` action reuses the release checks. It computes no endpoint until all 720 private envelopes and within-pair batch commitments pass. Keep the returned report private. It binds the registry and closure digests and contains exact rational strings for the two arm means, the 360 progressive-minus-fixed differences in draw-index order, their mean and the fixed-stake product for each endpoint. Each marginal lower bound uses the existing millionth grid. Both endpoints must reach 20 for the generated joint decision.
+
+The generated round trip uses duplicated fixture IDs, alternating execution order and deliberately distinct integer tables at two indices. These are arithmetic checks. They say nothing about actual seed repeatability or model performance. The action grants no scientific authorization and cannot authenticate device release.
+
 ## Recovery
 
 | Last evidence or error | Disposition |

@@ -141,7 +141,14 @@ def exact_endpoints(observation: dict[str, Any]) -> tuple[Fraction, Fraction]:
     if (type(observation) is not dict or set(observation) != keys
             or observation["kind"] != KIND):
         raise ValueError("synthetic count observation required")
-    stages, curves = observation["stage_correct"], observation["epoch_correct"]
+    return count_endpoints(stage_correct=observation["stage_correct"],
+                           epoch_correct=observation["epoch_correct"],
+                           epoch_steps=observation["epoch_steps"])
+
+
+def count_endpoints(*, stage_correct, epoch_correct, epoch_steps) -> tuple[Fraction, Fraction]:
+    """Exact arithmetic on count tables. Session admission belongs to the caller."""
+    stages, curves = stage_correct, epoch_correct
     if (type(stages) is not list or len(stages) != 10
             or type(curves) is not list or len(curves) != 10):
         raise ValueError("missing stages or curves")
@@ -151,7 +158,7 @@ def exact_endpoints(observation: dict[str, Any]) -> tuple[Fraction, Fraction]:
             raise ValueError("incorrect stage triangle or epoch geometry")
         for x in row + curve:
             _count(x)
-    steps = observation["epoch_steps"]
+    steps = epoch_steps
     if (type(steps) is not list or any(type(x) is not int for x in steps)
             or steps != list(range(40, STEPS+1, 40))):
         raise ValueError("incomplete or shifted epoch-step declaration")
