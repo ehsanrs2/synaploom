@@ -1,4 +1,4 @@
-"""One explicitly authorized generated engineering service. Never dispatch science."""
+"""Isolated generated engineering services. Never dispatch science."""
 import argparse
 import os
 from pathlib import Path
@@ -9,8 +9,10 @@ import time
 import uuid
 
 from synaploom.research import m13b_d1a_cpu_supervisor_journal as io
+from synaploom.research import m13b_d1a_actual_cpu_training_path as path
+from synaploom.research import m13b_d1a_local_journal as journal
 from synaploom.research import m13b_d1a_systemd_cpu_supervisor as host
-from synaploom.research.m13b_d1a_generated_probe import _generated_payload
+from synaploom.research.m13b_d1a_generated_probe import _generated_payload, _generated_pins
 from synaploom.research.m13b_d1a_runner_control_cpu import ARMS, TIMEOUT_MS, digest
 from synaploom.research.m13b_d1a_supervisor_contract import systemd_service_properties
 
@@ -40,9 +42,18 @@ def _allocate():
 
 def _worker(root, case, child=False):
     import torch
-    if not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
+    start, _ = io._read(root, "start")
+    device = start.get("device", "cuda:0")
+    visible = "" if device == "cpu" else "0"
+    if (not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != visible
+            or case != start["case"] or device not in ("cpu", "cuda:0")):
         raise RuntimeError("isolated service required")
-    _allocate()
+    if device == "cpu":
+        if case not in ARMS or child:
+            raise RuntimeError("invalid CPU service")
+        torch.use_deterministic_algorithms(True)
+    else:
+        _allocate()
     if child:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         io._write_new(root, "child", {"pid": os.getpid()})
@@ -63,16 +74,21 @@ def _worker(root, case, child=False):
     if case == "allocate":
         time.sleep(2)
         return
-    start = host._boottime_ns()
-    evidence = _generated_payload(case, device="cuda:0")
-    torch.cuda.synchronize()
-    elapsed = host._elapsed_ms(start)
+    if "device" in start:
+        # The parent must durably bind the live process before model execution.
+        while not (root / "go").exists():
+            time.sleep(.02)
+    begin = host._boottime_ns()
+    evidence = _generated_payload(case, device=device)
+    if device == "cuda:0":
+        torch.cuda.synchronize()
+    elapsed = host._elapsed_ms(begin)
     # No score or outcome hash on stdout, stderr or in service properties.
     commitment = io._write_new(root, "private", evidence)
     io._write_new(root, "worker", {"private_sha256": commitment,
                                     "core_ms": elapsed,
-                                    "peak_allocated": torch.cuda.max_memory_allocated(),
-                                    "peak_reserved": torch.cuda.max_memory_reserved()})
+                                    "peak_allocated": torch.cuda.max_memory_allocated() if visible else 0,
+                                    "peak_reserved": torch.cuda.max_memory_reserved() if visible else 0})
 
 
 def _properties(case):
@@ -86,11 +102,11 @@ def _properties(case):
     return props
 
 
-def _launch(root, case, unit):
+def _launch(root, case, unit, device="cuda:0"):
     args = ["systemd-run", "--user", "--quiet", "--wait", "--unit=" + unit]
     args.extend(f"--property={k}={v}" for k, v in _properties(case).items())
     args.extend("--setenv=" + value for value in (
-        "CUDA_VISIBLE_DEVICES=0", "CUBLAS_WORKSPACE_CONFIG=:4096:8",
+        "CUDA_VISIBLE_DEVICES=" + ("0" if device == "cuda:0" else ""), "CUBLAS_WORKSPACE_CONFIG=:4096:8",
         "OMP_NUM_THREADS=4", "MKL_NUM_THREADS=4", "OPENBLAS_NUM_THREADS=1"))
     return subprocess.Popen([*args, "--", sys.executable, "-I", str(SCRIPT),
                              "--worker", case, root.name], stdin=subprocess.DEVNULL,
@@ -124,46 +140,83 @@ def _exit_matches(case, code, state):
     return code == 0
 
 
-def _observe(root, unit, case, proc, origin):
+def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
     expected = 2 if case in ("stop", "crash") else 1
-    deadline = TIMEOUT_MS.get(case, 25_000)
-    while host._elapsed_ms(origin) < deadline and proc.poll() is None:
+    limit_ns = origin + TIMEOUT_MS.get(case, 25_000) * 1_000_000
+    gpu = device == "cuda:0"
+    while host._boottime_ns() < limit_ns and proc.poll() is None:
         state = host._show("systemctl", unit)
         group = state.get("ControlGroup", "")
         if host._valid_cgroup_path(group) and group.endswith("/" + unit):
             members = Path("/sys/fs/cgroup", group.lstrip("/"), "cgroup.procs")
             pids = {int(x) for x in members.read_text().split()}
-            if len(pids) == expected and pids == _markers(root, expected) == _gpu_pids():
+            if (len(pids) == expected and pids == _markers(root, expected)
+                    and (not gpu or pids == _gpu_pids())):
                 identities = [{"pid": p, "start_ticks": host._proc_start_ticks(p)}
                               for p in sorted(pids)]
                 if all(i["start_ticks"] for i in identities):
                     break
         time.sleep(.1)
     else:
-        raise RuntimeError("live CUDA ownership unverified")
-    io._write_new(root, "observed", {"group": group, "identities": identities,
-                                    "elapsed_ms": host._elapsed_ms(origin)})
+        raise RuntimeError("live service ownership unverified")
+    ready_ms = host._elapsed_ms(origin)
+    observed = io._write_new(root, "observed", {"group": group, "identities": identities,
+                                              "elapsed_ms": ready_ms})
+    if writer is not None:
+        writer.running(**identities[0])
+        if host._boottime_ns() >= limit_ns:
+            raise RuntimeError("late process admission")
+        io._write_new(root, "go", {"observed_sha256": observed})
     if case == "stop":
         subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=5)
-    code = proc.wait(timeout=max(.01, (deadline - host._elapsed_ms(origin)) / 1000))
-    end = host._elapsed_ms(origin)
+    # Recheck BOOTTIME during waits, including after workstation suspend.
+    while proc.poll() is None:
+        left = (limit_ns - host._boottime_ns()) / 1e9
+        if left <= 0:
+            raise RuntimeError("worker deadline")
+        try:
+            proc.wait(timeout=min(.25, left))
+        except subprocess.TimeoutExpired:
+            continue
+    code = proc.returncode
+    exit_ns = writer.observe_exit() if writer is not None else host._boottime_ns()
+    end = (exit_ns - origin + 999_999) // 1_000_000
     released, _, _ = host._wait_release(group, identities, time.monotonic() + 5)
-    while _gpu_pids() and host._elapsed_ms(origin) < deadline + 7000:
+    while gpu and _gpu_pids() and host._boottime_ns() < limit_ns + 7_000_000_000:
         time.sleep(.1)
-    if not released or _gpu_pids():
+    if not released or (gpu and _gpu_pids()):
         raise RuntimeError("release unverified")
     terminal = host._show("systemctl", unit) if case in ("stop", "crash") else {}
-    io._write_new(root, "release", {"elapsed_ms": host._elapsed_ms(origin),
-                                    "exit": code, "terminal": terminal})
-    if end > deadline or not _exit_matches(case, code, terminal):
+    release_ms = host._elapsed_ms(origin)
+    release = io._write_new(root, "release", {"elapsed_ms": release_ms,
+                                             "observed_sha256": observed,
+                                             "exit": code, "terminal": terminal})
+    if end > TIMEOUT_MS.get(case, 25_000) or not _exit_matches(case, code, terminal):
         raise RuntimeError("worker failed or late")
     metrics = {}
     if case in ARMS:
-        worker, _ = io._read(root, "worker")
-        _, actual = io._read(root, "private")
-        metrics = _public_metrics(worker, actual)
-    return {"case": case, "worker_end_ms": end, "observed_processes": expected,
+        metrics = _seal(root, writer, release)
+    return {"case": case, "ready_ms": ready_ms, "release_ms": release_ms,
+            "worker_end_ms": end, "observed_processes": expected,
             "process_tree_released": True, "science_executable": False, **metrics}
+
+
+def _seal(root, writer, release):
+    """Keep the worker envelope inside the private boundary."""
+    try:
+        return _seal_private(root, writer, release)
+    except Exception:
+        pass
+    raise RuntimeError("private evidence validation failed")
+
+
+def _seal_private(root, writer, release):
+    worker, _ = journal._read(root, "worker")
+    payload, actual = journal._read(root, "private")
+    metrics = _public_metrics(worker, actual)
+    if writer is not None:
+        writer.finish("COMPLETE", payload=payload, release=release)
+    return metrics
 
 
 def probe(case):
@@ -187,20 +240,9 @@ def probe(case):
             proc = _launch(root, case, unit)
             report = _observe(root, unit, case, proc, origin)
         except BaseException:
-            released = False
-            try:
-                subprocess.run(["systemctl", "--user", "stop", unit], timeout=8,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if proc is not None:
-                    proc.wait(timeout=8)
-                if (root / "observed").is_file():
-                    record, _ = io._read(root, "observed")
-                    empty, _, _ = host._wait_release(record["group"], record["identities"],
-                                                     time.monotonic() + 5)
-                    released = empty and not _gpu_pids()
-            finally:
-                io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin),
-                                               "release_observed": released})
+            released = _stop_and_check(root, unit, proc, "cuda:0")
+            io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin),
+                                            "release_observed": released})
             raise
         io._write_new(root, "close", report)
         elapsed = host._elapsed_ms(origin)
@@ -209,14 +251,161 @@ def probe(case):
         return {**report, "occupied_ms": elapsed, "session": token}
 
 
+def _session_plan(device):
+    if device not in ("cpu", "cuda:0") or path.SEED != 13:
+        raise ValueError("fixed engineering configuration required")
+    arms = ARMS if device == "cpu" else ARMS + ARMS[::-1]
+    slots = [{"slot_id": f"engineering-{i}", "arm": arm, "seed": path.SEED}
+             for i, arm in enumerate(arms)]
+    _, manifest, _ = path._stream(full_width=True)
+    pins = _generated_pins(path.source_inventory(), manifest)
+    return slots, {"kind": "D1A_ENGINEERING_SESSION_V1", "device": device,
+                   "slots": slots, "registry_sha256": digest(slots), "pins": pins,
+                   "launcher_sha256": host._sha(SCRIPT.read_bytes()),
+                   "cleanup_commit_margin_ms": 10_000, "science_executable": False}
+
+
+def _stop_and_check(root, unit, proc, device):
+    """Make every cleanup attempt even if the manager is unresponsive."""
+    stopped = False
+    try:
+        subprocess.run(["systemctl", "--user", "stop", unit], timeout=8, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stopped = True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if proc is not None:
+        try:
+            proc.wait(timeout=8)
+        except (OSError, subprocess.SubprocessError):
+            stopped = False
+    try:
+        obs, _ = journal._read(root, "observed")
+        empty, _, _ = host._wait_release(obs["group"], obs["identities"], time.monotonic() + 5)
+        free = device == "cpu" or not _gpu_pids()
+        return stopped and empty and free
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _service(writer, device):
+    token = uuid.uuid4().hex
+    root = ROOT / token
+    root.mkdir(mode=0o700)
+    io._sync_dir(ROOT)
+    unit = "synaploom-generated-" + token + ".service"
+    if device == "cuda:0" and _gpu_pids():
+        raise RuntimeError("device busy")
+    slot = writer.start()
+    arm = slot["arm"]
+    origin = writer.origin + writer.start_ns
+    io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
+                                  "origin": origin, "journal_start": writer.head,
+                                  "properties_sha256": digest(_properties(arm))})
+    proc = None
+    try:
+        proc = _launch(root, arm, unit, device)
+        metrics = _observe(root, unit, arm, proc, origin, writer=writer, device=device)
+    except BaseException:
+        released = _stop_and_check(root, unit, proc, device)
+        failure = io._write_new(root, "blocked", {"release_observed": released,
+                                "elapsed_ms": host._elapsed_ms(origin), "unit": unit})
+        if writer.phase in ("RUNNING", "EXITED"):
+            writer.finish("FAILED" if released else "UNKNOWN_RELEASE",
+                          release=failure if released else None)
+        raise
+    return {**metrics, "service": token, "through_commit_ms": host._elapsed_ms(origin)}
+
+
+def _check_session(root, writer, receipt, metrics):
+    """Compare only after durable closure. No analysis or result display."""
+    if receipt["status"] != "COMPLETE" or receipt["not_started"]:
+        raise ValueError("incomplete engineering session")
+    saved, _ = journal._read(root.parent, "receipt")
+    records, private_files = journal._read_control(root, receipt, writer.slots, writer.manifest)
+    if (digest(saved) != digest(receipt) or digest(records) != digest(writer.records)
+            or len(private_files) != len(writer.slots)):
+        raise ValueError("invalid engineering closure")
+    batch = None
+    prior = {}
+    for i, ((name, running, slot, expected), service) in enumerate(zip(private_files, metrics, strict=True)):
+        directory = ROOT / service["service"]
+        release, release_hash = journal._read(directory, "release")
+        observed, observed_hash = journal._read(directory, "observed")
+        start, _ = journal._read(directory, "start")
+        _, start_hash = journal._read(root, f"{i:03}.start")
+        go, _ = journal._read(directory, "go")
+        if (go != {"observed_sha256": observed_hash} or start["journal_start"] != start_hash
+                or start["properties_sha256"] != digest(_properties(slot["arm"]))
+                or start["device"] != writer.manifest["device"] or slot["arm"] != start["case"]
+                or start["unit"] != observed["group"].rsplit("/", 1)[-1]):
+            raise ValueError("invalid service binding")
+        link, _ = journal._read(root, f"{i:03}.release")
+        if (link["observation_sha256"] != release_hash or release["observed_sha256"] != observed_hash
+                or observed["identities"] != [link["process"]] or release["exit"] != 0):
+            raise ValueError("invalid process release")
+        private, commitment = journal._read(root, name)
+        if commitment != expected or private["slot"] != slot or private["prior"] != running:
+            raise ValueError("invalid private evidence")
+        payload = private["payload"]
+        batch = batch or payload["batch_evidence_chain_sha256"]
+        fingerprint = digest(payload)
+        if (batch != payload["batch_evidence_chain_sha256"]
+                or prior.setdefault(slot["arm"], fingerprint) != fingerprint):
+            raise ValueError("generated repeat or exposure mismatch")
+
+
+def _session(device):
+    if host.preflight()["status"] != "READY":
+        raise RuntimeError("service manager unavailable")
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    journal._private(ROOT)
+    with io._lock(ROOT):
+        origin = host._boottime_ns()
+        token = uuid.uuid4().hex
+        root = ROOT / token
+        root.mkdir(mode=0o700)
+        io._sync_dir(ROOT)
+        slots, manifest = _session_plan(device)
+        metrics = []
+        with journal._new_writer(root / "journal", origin, slots, manifest) as writer:
+            try:
+                for slot in slots:
+                    metrics.append(_service(writer, device))
+                receipt = writer.close()
+                io._write_new(root, "receipt", receipt)
+                _check_session(writer.root, writer, receipt, metrics)
+            except BaseException:
+                if writer.phase in ("READY", "STOPPED"):
+                    io._write_new(root, "receipt", writer.close())
+                io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin)})
+                raise
+        report = {"session": token, "device": device, "services": metrics,
+                  "closure_ms": receipt["close_ms"], "science_executable": False}
+        io._write_new(root, "verified", report)
+        return {**report, "occupied_ms": host._elapsed_ms(origin)}
+
+
+def session(device):
+    """One bounded generated session. No private error frames or partial reports."""
+    try:
+        return _session(device)
+    except Exception:
+        pass
+    raise RuntimeError("generated session blocked, preserve evidence and check release")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_mutually_exclusive_group(required=True)
     commands.add_argument("--confirm-generated-gpu", choices=CASES)
+    commands.add_argument("--confirm-generated-session", choices=("cpu", "cuda:0"))
     for flag in ("--worker", "--child"):
         commands.add_argument(flag, nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.confirm_generated_gpu:
+    if args.confirm_generated_session:
+        print(session(args.confirm_generated_session))
+    elif args.confirm_generated_gpu:
         print(probe(args.confirm_generated_gpu))
     else:
         case, token = args.worker or args.child
