@@ -74,3 +74,47 @@ print(stress_table({"progressive_reserve": (124508, 124550),
 | 1.50 | 719, progressive | 27.3465 | 720 | timeout, no inference |
 
 The schedule rechecks each full worker deadline plus margin before launch, charges actual elapsed intervals on success, and charges the entire reservation on an induced timeout. The 1.70 scenario is a counterexample to unconditional feasibility. These are deterministic sensitivity cases, without a probability model or upper confidence guarantee. D4 remains open. No changes to sample size, precision, geometry, deadlines or scientific budget are justified.
+
+## Integrated generated journal session · 2026-12-26
+
+[Executable](https://github.com/ehsanrs2/synaploom/commit/27f26d7234261c8cbc80a4b380aac219d6c8ba9e) · launcher SHA-256 `8ba7d241b1a757f3b94162c851c727ab9ae22e9927b39869097ff910956de686` · package source inventory digest `6123d802c70d783a9056584d7f4cad3f816aa050dc286666dda95136e0ce0f4f`. Local audit matched both against the retained manifest. Same workstation and cu126 environment as above. This is generated engineering evidence only.
+
+The command in the selected environment is `uv run --no-sync python -I experiments/scripts/m13b_d1a_generated_cuda.py --confirm-generated-session cuda:0`. Use only under separate engineering authorization after checking available budget, prior release and device occupancy. It launches four fresh systemd services in sequence. The CPU option `cpu` runs one pair with CUDA hidden. The supervisor uses one CLOCK_BOOTTIME origin through plan binding, services and closure. An engineering manifest fixes seed 13 outside the proposed science population. It cannot satisfy the 720-slot analysis contract.
+
+The supervisor writes START before dispatch. Model execution waits for the supervisor to record the live PID and start ticks, matching cgroup and GPU compute ownership. After exit, verify process absence, group release and no GPU compute process before committing. After durable closure, replay controls, check the receipt and service links, then verify private payloads, common batch chain and both complete repeated payloads. The operator retains the local plaintext evidence. This verifies consistency within a trusted host.
+
+| Arm | Ready | Generated core | Exit | Release observed | Through durable commit | Peak allocated bytes | Peak reserved bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Progressive | 3,152 | 115,589 | 119,184 | 119,234 | 119,266 | 79,560,192 | 81,788,928 |
+| Fixed | 2,383 | 53,311 | 56,085 | 56,123 | 56,152 | 91,853,824 | 115,343,360 |
+| Fixed | 2,358 | 53,057 | 55,856 | 55,915 | 55,987 | 91,853,824 | 115,343,360 |
+| Progressive | 2,391 | 113,860 | 116,692 | 116,743 | 116,792 | 79,560,192 | 81,788,928 |
+
+Times are ms. Core is a duration including fixture creation, training, evaluation and validation. Other times are cumulative from each slot START. Session starts were at 262, 119,561, 175,745 and 231,766 ms. Durable close at 348,560 ms, verified report at 348,580 ms. All four released. The repeated payloads matched within each arm across the reversed schedule. Separate control-only verification checked timestamps, process identities, release file hashes and the code inventory. The command took 349.88 s including interpreter setup. Charge 350 s, bringing the engineering total to **771 / 7,200 s**, with **6,429 s** remaining. Zero scientific budget used. During the run 15-second samples reached 62 °C and 905 MiB total device use. These samples can miss peaks. No compute PID remained afterwards.
+
+A prior generated CPU development pair closed at 168,740 ms and finished verification at 168,758 ms. That development build sampled the terminal worker clock after cleanup. The measured GPU revision samples exit separately, replays durable controls after closure and continues release checks even on manager errors. The earlier CPU times do not qualify the corrected build.
+
+### Integrated timing sensitivity
+
+Use the existing 10 s setup, closure and cleanup-margin scenarios. The four through-commit intervals sum to 348,197 ms. The envelope charges the full unassigned 383 ms plus 4 ms of rounding allowance on **every slot**. It combines each arm's largest exit and largest cleanup separately with another 1 ms allowance on cleanup. This intentionally overcounts the observed gaps. Prospective tails remain unknown.
+
+```python
+from experiments.scripts.m13b_d1a_timing_replay import ARMS, integrated_envelope, stress_table
+p, f = ARMS
+pair = integrated_envelope([(p, 119184, 119266), (f, 56085, 56152),
+                            (f, 55856, 55987), (p, 116692, 116792)], occupied_ms=348580)
+print(stress_table(pair))
+print(stress_table({p: (124508, 124996), f: (57459, 57978)}))
+```
+
+| Uniform dilation | Integrated hours / attempts | Earlier slower exits with integrated overhead, hours / attempts |
+|---|---|---|
+| 1.00 | 17.6332 / 720 | 18.3030 / 720 |
+| 1.25 | 22.0402 / 720 | 22.8774 / 720 |
+| 1.50 | 26.4471 / 720 | 27.4518 / 720 |
+| 1.70 | 29.9727 / 720 | 29.9881 / 694, reservation blocked |
+| 1.71 | 29.9246 / 715, reservation blocked | 29.9906 / 690, reservation blocked |
+
+At 1.50 with a forced timeout on fixed slot 718 or progressive slot 719 the integrated replay stops at 26.4097 or 26.4833 hours respectively. Neither permits inference. At 1.70 the integrated trace has only 98.44 s remaining. The slower historical exits reverse that feasibility decision. The second column of scenarios is a sensitivity calculation combining measurements from different builds. It is not a measured session. For 1.71 use `replay` with `stress_percent=171` and the same setup, margin and closure.
+
+**D4 remains open.** Two repeated pairs from one warm session cannot establish a 720-service failure rate, reboot-cold behavior or a worst-case latency bound. The core measurement does not isolate individual training, evaluation and checking costs. No original data were used. Full registry custody, final executable and runtime identity, qualified margins, formal reviews and explicit scientific authorization remain necessary.
