@@ -178,3 +178,22 @@ def test_owner_host_systemd_cleans_live_tree_after_supervisor_sigkill(tmp_path):
             parent.wait(timeout=5)
         if unit is not None:
             supervisor._cleanup_unit(unit)
+
+
+def test_candidate_matches_exercised_process_tree_stop_policy(tmp_path):
+    from synaploom.research import m13b_d1a_supervisor_contract as candidate
+
+    argv = supervisor._systemd_argv(
+        supervisor.UNIT_PREFIX + "b"*32 + ".service", tmp_path / "child",
+        tmp_path / "ready", systemd_run="/usr/bin/systemd-run")
+    props = dict(item.removeprefix("--property=").split("=", 1)
+                 for item in argv if item.startswith("--property="))
+    for arm in candidate.ARMS:
+        unit = candidate.systemd_service_properties(
+            arm, startup_ms=supervisor.STARTUP_MS, stop_ms=supervisor.STOP_MS,
+            cleanup_commit_margin_ms=supervisor.OBSERVE_MS)
+        assert unit["TimeoutStopFailureMode"] == "terminate"
+        assert unit["KillSignal"] == "SIGTERM" and unit["FinalKillSignal"] == "SIGKILL"
+        for key, value in unit.items():
+            if key != "RuntimeMaxSec":
+                assert props[key] == value

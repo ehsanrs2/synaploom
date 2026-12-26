@@ -95,11 +95,11 @@ def systemd_service_properties(arm, *, startup_ms, stop_ms,
         raise ValueError("startup/stop outside qualified reservation")
     return {
         "Type":"exec","Restart":"no","KillMode":"control-group",
-        "SendSIGKILL":"yes","FinalKillSignal":"SIGKILL",
+        "KillSignal":"SIGTERM","SendSIGKILL":"yes","FinalKillSignal":"SIGKILL",
         "TimeoutStartSec":f"{startup_ms}ms",
         "RuntimeMaxSec":f"{TIMEOUT_MS[arm]-startup_ms}ms",
         "TimeoutStopSec":f"{stop_ms}ms",
-        "TimeoutStopFailureMode":"kill",
+        "TimeoutStopFailureMode":"terminate",
         "NotifyAccess":"none","Delegate":"no",
         "StandardInput":"null","StandardOutput":"null","StandardError":"null",
     }
