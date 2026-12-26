@@ -53,3 +53,31 @@ def test_stress_table_maintains_alternating_slots():
         "REPLAY_FITS", "REPLAY_FITS", "REPLAY_FITS", "RESERVATION_BLOCK",
         "TIMEOUT", "TIMEOUT"]
     assert table[-1]["occupied_ms"] == 330000 + (360 * 180000 - 121000) * 3 // 2
+
+
+def test_integrated_envelope_charges_gaps_and_separate_worst_intervals():
+    p, f = timing.ARMS
+    traces = [(p, 110, 111), (f, 50, 56), (f, 55, 60), (p, 100, 120)]
+    # 53 ms outside measured slots plus 4 ms of possible rounding.
+    pair = timing.integrated_envelope(traces, occupied_ms=400)
+    assert pair == {p: (110, 188), f: (55, 119)}
+    assert 2 * sum(t[1] for t in pair.values()) >= 400
+    for invalid in (traces[:3], traces[1:] + traces[:1], [(p, True, 110)] + traces[1:]):
+        with pytest.raises(ValueError):
+            timing.integrated_envelope(invalid, occupied_ms=400)
+    with pytest.raises(ValueError):
+        timing.integrated_envelope(traces, occupied_ms=340)
+
+
+def test_integrated_measurements_do_not_establish_uniform_feasibility():
+    p, f = timing.ARMS
+    pair = timing.integrated_envelope(
+        [(p, 119184, 119266), (f, 56085, 56152), (f, 55856, 55987), (p, 116692, 116792)],
+        occupied_ms=348580)
+    assert pair == {p: (119184, 119672), f: (56085, 56604)}
+    base, _, stress, edge, fixed, progressive = timing.stress_table(pair)
+    assert base["occupied_ms"] == 63_479_360 and stress["occupied_ms"] == 95_209_400
+    assert edge["status"] == "REPLAY_FITS" and timing.LIMIT_MS - edge["occupied_ms"] == 98_440
+    assert fixed["status"] == progressive["status"] == "TIMEOUT"
+    earlier = timing.stress_table({p: (124508, 124996), f: (57459, 57978)})[3]
+    assert earlier["status"] == "RESERVATION_BLOCK" and earlier["not_started"] == 26

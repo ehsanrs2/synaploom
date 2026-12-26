@@ -549,3 +549,7 @@ With `SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1`, the supervisor contract and sy
 ## 2026-12-26 · A02b restricted data admission
 
 [Owner-host recheck](research/m13b_external_baselines/D1A_A02_PIN_HANDOFF_V1.md#owner-workstation-recheck--2026-12-26) on `b252b72` passed against the previously reviewed feature, O0 row and fixed-mask identities. CPU-only restricted admission took 511 ms. This was an input check with zero model calls, zero GPU time and no scientific result. Historical verdicts stand.
+
+## 2026-12-26 · A03 integrated generated service session
+
+[Complete generated timing and stress evidence](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#integrated-generated-journal-session--2026-12-26) at `27f26d7`. Four full-width GPU services on engineering seed 13, progressive then fixed then fixed then progressive. All four passed process release and durable control replay. Repeats and exposure checks matched after closure. The total including verification was 348.580 s. Slowdown sensitivity depends on the selected time envelope. No scientific inference or change to historical results. Cumulative engineering charge 771 seconds.

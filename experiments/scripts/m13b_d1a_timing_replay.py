@@ -51,3 +51,27 @@ def stress_table(pair):
         stress_percent=pct, timeout_at=timeout))
         for pct, timeout in ((100, None), (125, None), (150, None),
                              (170, None), (150, 718), (150, 719))]
+
+
+def integrated_envelope(traces, *, occupied_ms):
+    """Conservative per-arm inputs for stress_table from one generated P,F,F,P session.
+
+    Each tuple contains (arm, observed exit ms, elapsed through durable commit ms).
+    Charge the entire unassigned session time on *every* slot. This deliberately
+    overcounts setup, gaps and verification instead of silently omitting them.
+    """
+    if type(occupied_ms) is not int or len(traces) != 4:
+        raise ValueError("one four-service session required")
+    residual = occupied_ms
+    ends, cleanups = dict.fromkeys(ARMS, 0), dict.fromkeys(ARMS, 0)
+    for arm, (case, end, through) in zip(ARMS + ARMS[::-1], traces, strict=True):
+        if (case != arm or type(end) is not int or type(through) is not int
+                or not 0 < end <= through):
+            raise ValueError("invalid integrated timing trace")
+        # Each through-commit duration is rounded up independently.
+        residual -= through - 1
+        ends[arm] = max(ends[arm], end)
+        cleanups[arm] = max(cleanups[arm], through - end + 1)
+    if residual <= 0:
+        raise ValueError("occupied time cannot contain these services")
+    return {arm: (ends[arm], ends[arm] + cleanups[arm] + residual) for arm in ARMS}
