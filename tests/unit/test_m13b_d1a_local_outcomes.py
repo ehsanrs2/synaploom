@@ -2,6 +2,9 @@
 import errno
 from hashlib import sha256
 import json
+import multiprocessing
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -118,26 +121,40 @@ def test_failure_retained_no_retry(tmp_path, plan, state):
         pass
 
 
-@pytest.mark.parametrize("boundary", [
-    "manifest", "000.start", "000.running", "000.private", "000.release",
-    "000.terminal", "000.commit", "close",
-])
-def test_loss_at_each_durable_boundary(tmp_path, plan, monkeypatch, boundary):
-    root = tmp_path / "case"
+def _kill_writer_after_sync(root, plan, boundary):
     original = journal.io._write_new
 
     def crash(directory, name, obj):
         result = original(directory, name, obj)
         if name == boundary:
-            raise InterruptedError
+            os.kill(os.getpid(), signal.SIGKILL)
         return result
 
-    monkeypatch.setattr(journal.io, "_write_new", crash)
-    with pytest.raises(InterruptedError), journal.generated_session(root, **plan) as writer:
+    journal.io._write_new = crash
+    with journal.generated_session(root, **plan) as writer:
         slot = writer.start()
         writer.running(20, 50)
         writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
         writer.close()
+
+
+@pytest.mark.parametrize("boundary", [
+    "manifest", "000.start", "000.running", "000.private", "000.release",
+    "000.terminal", "000.commit", "close",
+])
+def test_loss_at_each_durable_boundary(tmp_path, plan, boundary):
+    root = tmp_path / "case"
+    process = multiprocessing.get_context("spawn").Process(
+        target=_kill_writer_after_sync, args=(root, plan, boundary))
+    process.start()
+    try:
+        process.join(timeout=30)
+        assert process.exitcode == -signal.SIGKILL
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=5)
+        process.close()
     assert (root / boundary).exists()
     audit = journal.inspect_interruption(root, **plan)
     assert audit["started"] == int(boundary != "manifest")
@@ -240,3 +257,22 @@ def test_reused_process_and_missing_release_block(tmp_path, plan):
             writer.finish("COMPLETE", payload=worker(slot, plan["pins"]))
         with pytest.raises(ValueError):
             writer.close()
+
+
+def test_paired_exposure_must_agree_within_each_draw_only():
+    a = {"batch_evidence_chain_sha256": "a"*64}
+    b = {"batch_evidence_chain_sha256": "b"*64}
+    journal._check_pair([a], a)
+    journal._check_pair([a, a], b)
+    journal._check_pair([a, a, b], b)
+    with pytest.raises(ValueError, match="session blocked"):
+        journal._check_pair([a, a, b], a)
+
+
+def test_checkout_path_rejected_before_directory_creation(plan, monkeypatch):
+    def no_create(*args, **kwargs):
+        pytest.fail("attempted checkout write")
+
+    monkeypatch.setattr(Path, "mkdir", no_create)
+    with pytest.raises(ValueError), journal.generated_session(Path(__file__).parent / "journal", **plan):
+        pass

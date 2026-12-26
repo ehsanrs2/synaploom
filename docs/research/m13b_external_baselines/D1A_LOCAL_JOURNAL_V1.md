@@ -14,7 +14,7 @@ Use `generated_session` with an absent directory under a private parent outside 
 | NNN.release, terminal, commit | Process-bound observation commitment unless release is unknown. Terminal binds release and private file digests. Commit records elapsed time sampled after durable terminal. Both writes must fit the reservation. |
 | close and detached receipt | Close binds final chain head and attempt count. Return status, elapsed time sampled **after** durable close, remaining count, close digest and contract closure digest. Preserve that return value separately. Any future live collector must also account for external receipt retention. |
 
-`inspect_closed` checks control evidence without opening outcomes. Only the separate `release_generated` action validates all private files and returns them together after complete within-budget replay. A digest does not verify a live device, model, process or batch observation. A03 must supply those checks. No credential, protection against an administrator or human review is implied.
+`inspect_closed` checks control evidence without opening outcomes. Only the separate `release_generated` action validates all private files and returns them together after complete within-budget replay. Within each indexed pair the batch evidence chains must agree. Different pairs may have different chains. A digest does not verify a live device, model, process or batch observation. A03 must supply those checks. No credential, protection against an administrator or human review is implied.
 
 ## Recovery
 
@@ -26,4 +26,4 @@ Use `generated_session` with an absent directory under a private parent outside 
 | Close without detached receipt, late close, partial registry or invalid private file | Block the entire release. |
 | Complete 720-slot generated replay with matching receipt | Explicit generated read only. All science and external verification flags stay false. |
 
-Run `uv run --locked pytest tests/unit/test_m13b_d1a_local_outcomes.py` on Linux with a private pytest temporary directory outside Git. Fault tests inject interruptions immediately after durable writes. They do not simulate a hardware power loss.
+Run `uv run --locked pytest tests/unit/test_m13b_d1a_local_outcomes.py` on Linux with a private pytest temporary directory outside Git. Fault tests use a fresh writer process and SIGKILL immediately after each durable write from manifest through close. A different process verifies the leftover inventory, lock release and permanent block. They do not simulate a hardware power loss.
