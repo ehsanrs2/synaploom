@@ -34,3 +34,19 @@ Review these paths locally with the owner, include manual runs, older checkout a
 4. Freeze final protocol, approve seed draw separately, seal registry, obtain explicit science GO. Preserve n=360/720 trajectories, 8000 actual steps each, fixed-stake IUT, 300/120s timeout and zero retries. No interim outcome access. Cognitive Memory CM0 remains separate.
 
 This PR makes no scientific claim and changes no approved experiment parameters.
+
+## 4. Private history reconciliation · 2026-12-26
+
+Keep one consolidated, seed-only JSON declaration outside the checkout. Preserve its sources and any gaps privately. Never supply outcome manifests. This generated example repeats known reservations.
+
+```json
+{"source":"generated example","complete":false,"epoch_bases":[13],"other_values":[20261026,20261027]}
+```
+
+Use `epoch_bases` for the H1a permutation schedule only. Expansion covers all 200 offsets even when the base lies below the prospective minimum. For other schedules list every raw and derived integer separately in `other_values`. Include reserved IDs. Use `complete: false` for missing records or uncertainty about manual runs and earlier hosts.
+
+```bash
+uv run --locked python experiments/scripts/m13b_d1a_history.py --seed-only-json /private/path/history.json
+```
+
+The command checks the tracked candidate digest, count and exclusion ranges before computing the union. The example reproduces 411 excluded bases and 4,293,866,885 candidates. A zero change in count can still change the record digest if new historical values fall outside the exclusion window. Compare both. The summary omits source text and raw IDs. Review the declaration separately before updating any proposed inventory. Even a declared complete history leaves the freeze, sampling and execution gates closed.
