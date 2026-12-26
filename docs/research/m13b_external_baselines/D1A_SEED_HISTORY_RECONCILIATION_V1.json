@@ -1,0 +1,22 @@
+{
+  "kind": "M13B_D1A_SEED_HISTORY_RECONCILIATION_V1",
+  "date": "2026-12-26",
+  "reviewed_revision": "0e0ffd05af3c7adb8883e269a9c8e97f4cb0d724",
+  "inventory": "D1A_SEED_INVENTORY_CANDIDATE_V1.json",
+  "inventory_sha256": "bbd25a12e03553e36ee5a795d6dd74f453b0db24d2cf89f347efe401eb2d4155",
+  "source": "Direct project owner confirmation after checking manual, pilot and previous-host runs. No additional seeds outside the recorded inventory.",
+  "scope": "A02a owner history reconciled against the candidate. No independent audit of earlier hosts. The historical_inventory_complete field below is the population code's conservative flag, separate from the owner's declaration.",
+  "reservation_policy": "Retain the complete candidate including both fixed masks, registry fixture ID, composite entropy root and all 200 offsets for each H1a base. This is numerical exclusion only.",
+  "reconciliation": {
+    "owner_declared_complete": true,
+    "additional_excluded_bases": 0,
+    "excluded_bases": 411,
+    "population_count": 4293866885,
+    "population_record_sha256": "5886fdad612ca4a8966820aa6d00dc81af790be45a6b90e15d1d6ee20b30ff06",
+    "historical_inventory_complete": false,
+    "population_frozen": false,
+    "seed_draw_executed": false,
+    "science_executable": false
+  },
+  "next_check": "Review new engineering reservations, actual RNG namespaces and schedule changes on the final executable before population freeze. Reopen A02a if history or definitions change."
+}

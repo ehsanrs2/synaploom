@@ -183,3 +183,16 @@ def test_changed_candidate_blocks_private_reconciliation(history, tmp_path, monk
     monkeypatch.setattr(history, "INVENTORY", path)
     with pytest.raises(ValueError, match="inventory drift"):
         history.reconcile(declaration())
+
+
+def test_owner_history_record_replays_against_exact_inventory(history):
+    from hashlib import sha256
+
+    record = json.loads(MANIFEST.with_name("D1A_SEED_HISTORY_RECONCILIATION_V1.json").read_text())
+    assert record["inventory"] == MANIFEST.name
+    assert record["inventory_sha256"] == sha256(MANIFEST.read_bytes()).hexdigest()
+    # Reproduce the arithmetic for no additional values. The test does not
+    # authenticate the declaration or make a population-freeze decision.
+    report = history.reconcile(declaration(complete=True))
+    assert record["reconciliation"] == report
+    assert report["population_record_sha256"] == json.loads(MANIFEST.read_text())["population_record_sha256"]
