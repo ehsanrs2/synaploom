@@ -106,3 +106,80 @@ def test_rank_at_every_gap_and_inclusive_boundaries():
     for invalid in (-1, ordinal, True):
         with pytest.raises(ValueError, match="ordinal"):
             seeds.base_at_ordinal(report, invalid)
+
+
+@pytest.fixture
+def history():
+    import importlib.util
+    path = ROOT / "experiments/scripts/m13b_d1a_history.py"
+    spec = importlib.util.spec_from_file_location("d1a_history", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def declaration(**changes):
+    return {"source": "synthetic-only", "complete": False,
+            "epoch_bases": [], "other_values": [], **changes}
+
+
+def test_manual_history_reproduces_candidate_without_certifying_it(history):
+    expected = json.loads(MANIFEST.read_text())
+    for complete in (True, False):
+        result = history.reconcile(declaration(complete=complete, epoch_bases=[13, 13],
+                                               other_values=[20261026, 20261027]))
+        assert result["population_record_sha256"] == expected["population_record_sha256"]
+        assert result["owner_declared_complete"] is complete
+        assert result["additional_excluded_bases"] == 0
+        assert result["excluded_bases"] == 411
+        for key in ("historical_inventory_complete", "population_frozen",
+                    "seed_draw_executed", "science_executable"):
+            assert result[key] is False
+
+
+def test_manual_base_below_range_still_excludes_derived_collisions(history):
+    # Compare independently enumerated differences between old and future
+    # permutations. The already-reserved lower endpoint is not a new exclusion.
+    offsets = {start + e for start in STAGE_STARTS for e in range(20)}
+    collisions = {LOW - 1 + before - after for before in offsets for after in offsets}
+    expected = {base for base in collisions if base > LOW}
+    result = history.reconcile(declaration(epoch_bases=[LOW - 1]))
+    assert result["additional_excluded_bases"] == len(expected) > 0
+    assert history.reconcile(declaration(other_values=[LOW - 1]))["additional_excluded_bases"] == 0
+    assert history.reconcile(declaration(other_values=[HIGH + 90082]))["additional_excluded_bases"] == 1
+
+
+@pytest.mark.parametrize("changes", [
+    {"complete": 1}, {"source": " "}, {"epoch_bases": [True]}, {"other_values": [-1]},
+    {"epoch_bases": [2**64 - 1]}, {"other_values": [1.0]}, {"scores": []},
+])
+def test_bad_manual_inputs_never_change_population(history, changes):
+    with pytest.raises(ValueError):
+        history.reconcile(declaration(**changes))
+
+
+def test_history_cli_hides_inputs_and_rejects_duplicate_fields(history, tmp_path, monkeypatch, capsys):
+    import sys
+    path = tmp_path / "history.json"
+    monkeypatch.setattr(sys, "argv", ["history", "--seed-only-json", str(path)])
+    path.write_text(json.dumps(declaration()))
+    history.main()
+    output = capsys.readouterr().out
+    assert "synthetic-only" not in output and "epoch_bases" not in output
+    assert json.loads(output)["excluded_bases"] == 411
+    path.write_text('{"complete":false,' + json.dumps(declaration())[1:])
+    with pytest.raises(SystemExit) as exc:
+        history.main()
+    assert exc.value.code == 2
+    assert "synthetic-only" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["other_ranges", "excluded_base_ranges"])
+def test_changed_candidate_blocks_private_reconciliation(history, tmp_path, monkeypatch, key):
+    changed = json.loads(MANIFEST.read_text())
+    changed[key].append({"ranges": [[HIGH, HIGH]]} if key == "other_ranges" else [HIGH, HIGH])
+    path = tmp_path / "changed.json"
+    path.write_text(json.dumps(changed))
+    monkeypatch.setattr(history, "INVENTORY", path)
+    with pytest.raises(ValueError, match="inventory drift"):
+        history.reconcile(declaration())
