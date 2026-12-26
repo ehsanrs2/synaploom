@@ -545,3 +545,7 @@ With `SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1`, the supervisor contract and sy
 ## 2026-12-26 · A03c RTX 3060 engineering and D4 sensitivity
 
 [Probe, attempt ledger, hardware observations and replay](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Two fresh-process generated trajectories per arm in reversed order, 32,000 total optimizer hooks. Private payloads matched within arm. An initial stop classification failed and the original evidence is retained. Revised forced stop and crash verified both process identities and release. CUDA test modules passed 55/55. Charge 421 s against the 7,200 s engineering ceiling including failed attempt and test time. Zero scientific slots, no protected file. The slower pair projects 18.21 h under illustrative assumptions. At 1.70×, admission fails with 24 unstarted slots. Final D4 and scientific execution remain blocked.
+
+## 2026-12-26 · A02b restricted data admission
+
+[Owner-host recheck](research/m13b_external_baselines/D1A_A02_PIN_HANDOFF_V1.md#owner-workstation-recheck--2026-12-26) on `b252b72` passed against the previously reviewed feature, O0 row and fixed-mask identities. CPU-only restricted admission took 511 ms. This was an input check with zero model calls, zero GPU time and no scientific result. Historical verdicts stand.

@@ -9,3 +9,6 @@ dist/
 artifacts/
 runs/
 checkpoints/
+
+# Owner-local datasets, feature bundles and checksums
+/data/
