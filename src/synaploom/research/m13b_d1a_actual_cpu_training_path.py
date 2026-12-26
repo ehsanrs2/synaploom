@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
+import time
 from typing import Any
 
 import torch
@@ -234,12 +235,38 @@ class _Witness:
                 raise ValueError("epoch count disagrees with actual learning curve")
 
 
+def _profile_callbacks(witness, profile):
+    """Time disjoint host intervals. Keep the original validation callbacks."""
+    profile.update(train_window_ns=0, eval_window_ns=0, batch_check_ns=0,
+                   post_step_check_ns=0, count_check_ns=0)
+    window = None
+    last = 0
+
+    def wrap(check, key):
+        def measured(*args):
+            nonlocal window, last
+            start = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            if window:
+                profile[window] += start - last
+            result = check(*args)
+            last = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            profile[key] += last - start
+            window = None
+            if key == "batch_check_ns":
+                window = "train_window_ns" if witness.pending_train else "eval_window_ns"
+            return result
+        return measured
+
+    return (wrap(witness.batch, "batch_check_ns"), wrap(witness.post_step, "post_step_check_ns"),
+            wrap(witness.count, "count_check_ns"))
+
+
 def _run_witnessed_trajectory(arm, *, stream, manifest, parts, proto, seed,
-                              device, expected_source, expected_mask=None):
+                              device, expected_source, expected_mask=None, generated_profile=None):
     """Internal shared execution core; NOT a launcher or authorization boundary.
 
-    The only enabled caller is the generated reduced-width CPU qualification.
-    The future admitted full-width path must bind all inputs before entering.
+    Generated qualification can opt into timing outside the private envelope.
+    The admitted full-width path must bind all inputs before entering.
     Keep raw count events inside the caller's private outcome boundary.
     """
     if arm not in ARMS:
@@ -273,13 +300,20 @@ def _run_witnessed_trajectory(arm, *, stream, manifest, parts, proto, seed,
             guard=install_fixed_mask_guard(model,opt)
         start_state=model_state_sha256(model)
         witness=_Witness(manifest,parts,arm,model,opt,mask,seed=seed)
-        hook=opt.register_step_post_hook(witness.post_step)
+        batch, post_step, count = witness.batch, witness.post_step, witness.count
+        if generated_profile is not None:
+            batch, post_step, count = _profile_callbacks(witness, generated_profile)
+        hook=opt.register_step_post_hook(post_step)
         result=run_continual_experiment(
             model,stream,opt,engine=engine,
             config=proto.continual_config(seed=seed,device=device),
-            batch_evidence_observer=witness.batch,
-            evaluation_count_observer=witness.count)
+            batch_evidence_observer=batch,
+            evaluation_count_observer=count)
         witness.finish(result)
+        if generated_profile is not None:
+            generated_profile["momentum_bytes"] = sum(
+                buf.numel() * buf.element_size() for state in opt.state.values()
+                if (buf := state.get("momentum_buffer")) is not None)
         if result.global_steps!=witness.steps:
             raise ValueError("runner and actual optimizer count disagree")
         if arm==ARMS[0]:

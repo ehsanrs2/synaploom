@@ -14,7 +14,7 @@ def _generated_pins(source, manifest):
                 fixed_mask_sha256=REVIEWED_MASK_CANDIDATE)
 
 
-def _generated_payload(arm, *, device):
+def _generated_payload(arm, *, device, profile=None):
     if arm not in path.ARMS or device not in ("cpu", "cuda:0"):
         raise ValueError("invalid engineering fixture")
     source = path.source_inventory()
@@ -24,7 +24,7 @@ def _generated_payload(arm, *, device):
     evidence = path._run_witnessed_trajectory(
         arm, stream=stream, manifest=manifest, parts=parts, proto=h1a2_protocol(),
         seed=path.SEED, device=device, expected_source=source,
-        expected_mask=REVIEWED_MASK_CANDIDATE)
+        expected_mask=REVIEWED_MASK_CANDIDATE, generated_profile=profile)
     identity = dict(arm=arm, seed=path.SEED)
     payload = dict(evidence, **identity,
                      admitted_row_manifest_sha256=rows, feature_sha256=pins["feature_sha256"],
