@@ -68,6 +68,13 @@ def generated_session(root: Path, **plan):
     """Exclusive creation only. Use a fresh private directory outside Git."""
     origin = _now()
     slots, manifest = _plan(**deepcopy(plan))
+    with _new_writer(root, origin, slots, manifest) as writer:
+        yield writer
+
+
+@contextmanager
+def _new_writer(root, origin, slots, manifest):
+    """Shared storage only. Schedule binding and analysis eligibility stay separate."""
     _require(not root.resolve().is_relative_to(Path(__file__).resolve().parents[3]))
     root.mkdir(mode=0o700)
     _private(root)
@@ -128,7 +135,16 @@ class _Writer:
         _require((pid, start_ticks) not in self.seen)
         self.seen.add((pid, start_ticks))
         self._append("running", process=self.process, running_ms=self._time())
+        self.exit_time = None
         self.phase = "RUNNING"
+
+    def observe_exit(self):
+        """Sample supervisor-observed exit before checking resource release."""
+        self._enter("RUNNING")
+        ms = self._time()
+        self.exit_time = (ms, self.last)
+        self.phase = "EXITED"
+        return self.origin + self.last
 
     def finish(self, state, *, payload=None, release=None):
         """Generated observer declaration. No inference of real device release."""
@@ -141,13 +157,14 @@ class _Writer:
         raise ValueError("local session blocked")
 
     def _finish(self, state, payload, release):
-        self._enter("RUNNING")
-        end = self._time()
+        self._enter("RUNNING", "EXITED")
+        now = self._time()
+        end, exit_ns = self.exit_time or (now, self.last)
         _require(state in ("COMPLETE", *contract.FAILURES))
         slot = self.slots[self.index]
         outcome = None
         if state == "COMPLETE":
-            _require(self.last - self.start_ns <= self.timeout_ns)
+            _require(exit_ns - self.start_ns <= self.timeout_ns)
             validate_payload(slot, self.manifest["pins"], payload)
             outcome = io._write_new(self.root, f"{self.index:03}.private",
                                     {"prior": self.head, "slot": slot, "payload": payload})
@@ -194,6 +211,15 @@ def _read(root, name):
 
 def _verify(root, receipt, plan):
     slots, manifest = _plan(**plan)
+    records, private = _read_control(root, receipt, slots, manifest)
+    report = contract.verify_closed(
+        **{k: v for k, v in plan.items() if k != "pins"}, records=records,
+        close_ms=receipt["close_ms"], close_reason=receipt["status"],
+        expected_closure_sha256=receipt["closure_sha256"])
+    return report, private
+
+
+def _read_control(root, receipt, slots, manifest):
     actual, head = _read(root, "manifest")
     _require(digest(actual) == digest(manifest))
     close, close_head = _read(root, "close")
@@ -248,10 +274,7 @@ def _verify(root, receipt, plan):
     _require(receipt == {"head": close_head, "close_ms": elapsed, "status": reason,
                          "not_started": len(slots) - started,
                          "closure_sha256": receipt["closure_sha256"]})
-    report = contract.verify_closed(
-        **{k: v for k, v in plan.items() if k != "pins"}, records=records,
-        close_ms=elapsed, close_reason=reason, expected_closure_sha256=receipt["closure_sha256"])
-    return report, private
+    return records, private
 
 
 @contextmanager

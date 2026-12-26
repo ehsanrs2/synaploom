@@ -63,3 +63,134 @@ def test_other_compute_user_blocks_before_launch(probe, monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="unavailable"):
         probe.probe("allocate")
     assert not probe.ROOT.exists()
+
+
+def test_engineering_schedule_is_separate_and_fixed(probe, monkeypatch):
+    monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
+    for device, order in (("cpu", probe.ARMS), ("cuda:0", probe.ARMS + probe.ARMS[::-1])):
+        slots, manifest = probe._session_plan(device)
+        assert tuple(s["arm"] for s in slots) == order
+        assert {s["seed"] for s in slots} == {13}
+        assert manifest["registry_sha256"] == probe.digest(slots)
+        assert manifest["kind"] == "D1A_ENGINEERING_SESSION_V1"
+        assert not manifest["science_executable"]
+    with pytest.raises(ValueError):
+        probe._session_plan("science")
+
+
+@pytest.fixture
+def simulated(probe, tmp_path, monkeypatch):
+    """Replace service and tensor production only. Exercise the real durable writer."""
+    root = tmp_path / "engineering"
+    monkeypatch.setattr(probe, "ROOT", root)
+    monkeypatch.setattr(probe.host, "preflight", lambda: {"status": "READY"})
+    monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
+    monkeypatch.setattr(probe.host, "_valid_cgroup_path", lambda group: True)
+    monkeypatch.setattr(probe.host, "_show", lambda cmd, unit: {"ControlGroup": "/mock/" + unit})
+    monkeypatch.setattr(probe.host, "_wait_release", lambda *args: (True, True, True))
+    monkeypatch.setattr(probe.host, "_proc_start_ticks", lambda pid: pid + 20)
+    monkeypatch.setattr(probe.journal, "validate_payload", lambda *args: None)
+    monkeypatch.setattr(probe.subprocess, "run", lambda *args, **kwargs: None)
+    events = []
+    original = probe.io._write_new
+
+    def record(directory, name, data):
+        result = original(directory, name, data)
+        events.append(name)
+        return result
+
+    monkeypatch.setattr(probe.io, "_write_new", record)
+    pid = 100
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: str(pid) if p.name == "cgroup.procs"
+                        else read(p, *a, **k))
+
+    class Service:
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout):
+            self.returncode = 0
+            return 0
+
+    def launch(directory, arm, unit, device):
+        nonlocal pid
+        pid += 1
+        assert events[-2:] == [f"{pid-101:03}.start", "start"]
+        record(directory, "ready", {"pid": pid})
+        commitment = record(directory, "private", {"batch_evidence_chain_sha256": "b"*64,
+                                                    "arm": arm, "private_marker": True})
+        record(directory, "worker", dict(private_sha256=commitment, core_ms=1,
+                                          peak_allocated=0, peak_reserved=0))
+        return Service()
+
+    monkeypatch.setattr(probe, "_launch", launch)
+    monkeypatch.setattr(probe, "_gpu_pids", lambda: pytest.fail("unexpected GPU access"))
+    return root, events
+
+
+def test_supervised_cpu_pair_orders_durable_records(probe, simulated):
+    root, events = simulated
+    report = probe.session("cpu")
+    assert report["occupied_ms"] >= report["closure_ms"]
+    assert not report["science_executable"] and "private_marker" not in repr(report)
+    assert [s["case"] for s in report["services"]] == list(probe.ARMS)
+    assert events.index("000.running") < events.index("go") < events.index("release")
+    assert events.index("release") < events.index("000.private") < events.index("000.commit")
+    assert events.index("000.commit") < events.index("001.start")
+    assert events[-3:] == ["close", "receipt", "verified"]
+    assert (root / report["session"] / "journal" / "001.private").exists()
+
+
+def test_unknown_release_blocks_second_service(probe, simulated, monkeypatch):
+    root, events = simulated
+    monkeypatch.setattr(probe.host, "_wait_release", lambda *args: (False, False, False))
+    with pytest.raises(RuntimeError, match="blocked") as exc:
+        probe.session("cpu")
+    assert exc.value.__context__ is None
+    assert "001.start" not in events and "verified" not in events
+    session = next(p for p in root.iterdir() if (p / "journal").is_dir())
+    receipt, _ = probe.io._read(session, "receipt")
+    assert receipt["status"] == "UNKNOWN_RELEASE" and receipt["not_started"] == 1
+    assert not (session / "journal" / "000.private").exists()
+
+
+def test_manager_timeout_still_checks_process_release(probe, simulated, monkeypatch):
+    root, events = simulated
+    checks = []
+
+    def timeout(*args, **kwargs):
+        raise probe.subprocess.TimeoutExpired("stop", 8)
+
+    def verify(*args):
+        checks.append("checked")
+        return (False, False, False) if len(checks) == 1 else (True, True, True)
+
+    monkeypatch.setattr(probe.subprocess, "run", timeout)
+    monkeypatch.setattr(probe.host, "_wait_release", verify)
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    assert checks == ["checked", "checked"]
+    assert "001.start" not in events and "verified" not in events
+    session = next(p for p in root.iterdir() if (p / "journal").is_dir())
+    assert probe.io._read(session, "receipt")[0]["status"] == "UNKNOWN_RELEASE"
+
+
+@pytest.mark.parametrize("damage", ["000.release", "observed", "receipt"])
+def test_damage_after_closure_blocks_verification(probe, simulated, monkeypatch, damage):
+    root, events = simulated
+    check = probe._check_session
+
+    def corrupt(directory, writer, receipt, metrics):
+        victim = {"000.release": directory / damage, "receipt": directory.parent / damage,
+                  "observed": root / metrics[0]["service"] / damage}[damage]
+        victim.write_bytes(b"{}\n")
+        return check(directory, writer, receipt, metrics)
+
+    monkeypatch.setattr(probe, "_check_session", corrupt)
+    with pytest.raises(RuntimeError, match="blocked") as exc:
+        probe.session("cpu")
+    assert exc.value.__context__ is None
+    assert "receipt" in events and "blocked" in events and "verified" not in events

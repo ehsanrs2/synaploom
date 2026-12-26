@@ -420,3 +420,22 @@ def test_checkout_path_rejected_before_directory_creation(plan, monkeypatch):
     monkeypatch.setattr(Path, "mkdir", no_create)
     with pytest.raises(ValueError), journal.generated_session(Path(__file__).parent / "journal", **plan):
         pass
+
+
+def test_exit_before_deadline_uses_reserved_release_time(tmp_path, plan, monkeypatch):
+    now = 0
+    monkeypatch.setattr(journal, "_now", lambda: now)
+    root = tmp_path / "session"
+    with journal.generated_session(root, **plan) as writer:
+        slot = writer.start()
+        writer.running(1, 1)
+        timeout = journal.TIMEOUT_MS[slot["arm"]]
+        now = timeout * 1_000_000
+        assert writer.observe_exit() == now
+        now += 2_000_000_000
+        writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+        receipt = writer.close()
+    terminal = journal.io._read(root, "000.terminal")[0]["record"]
+    assert terminal["worker_end_ms"] == timeout
+    assert terminal["release_ms"] == timeout + 2000
+    assert journal.inspect_closed(root, receipt, **plan)["not_started"] == 719
