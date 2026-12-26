@@ -1,4 +1,6 @@
 """CPU-only real training path tests, full geometry but artificial tensors."""
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -68,6 +70,50 @@ def test_witness_rejects_mismatched_actual_batch(damage):
         w.batch(event)
 
 
+def test_nonfinite_seen_stage_rejected_even_when_unseen_cells_are_nan():
+    witness = q._Witness(None, None, q.ARMS[0], None, None, None)
+    witness.steps = witness.train_batches = q.STEPS
+    witness.eval_batches, witness.eval_calls = q.EVAL_BATCHES, q.EVAL_CALLS
+    witness.events, witness.counts = iter(()), iter(())
+    witness.stage_counts = {(s, t): 500 for s in range(10) for t in range(s+1)}
+    matrix = torch.full((10, 10), float("nan"))
+    for s, t in witness.stage_counts:
+        matrix[s, t] = 0.5
+    result = SimpleNamespace(accuracy_matrix=matrix)
+    witness.finish(result)
+    matrix[9, 0] = float("nan")
+    with pytest.raises(ValueError, match="stage count"):
+        witness.finish(result)
+
+
+def test_missing_optimizer_post_hook_stops_next_batch(monkeypatch):
+    register = torch.optim.SGD.register_step_post_hook
+
+    def remove_hook(optimizer, hook):
+        handle = register(optimizer, hook)
+        handle.remove()
+        return handle
+
+    monkeypatch.setattr(torch.optim.SGD, "register_step_post_hook", remove_hook)
+    with pytest.raises(ValueError, match="before actual optimizer post-hook"):
+        q.run_generated_fullshape_cpu(q.ARMS[0])
+
+
+def test_permuted_evaluation_rows_rejected_even_with_unchanged_indices(monkeypatch):
+    original = q._stream
+
+    def permuted_stream():
+        stream, manifest, parts = original()
+        # Leave the reference partition and iterator indices untouched.
+        for tensor in (stream[0].eval_x, stream[0].eval_y):
+            tensor[:256] = tensor[:256].flip(0)
+        return stream, manifest, parts
+
+    monkeypatch.setattr(q, "_stream", permuted_stream)
+    with pytest.raises(ValueError, match="actual batch"):
+        q.run_generated_fullshape_cpu(q.ARMS[0])
+
+
 @pytest.fixture(scope="module")
 def full_pair():
     pins=q.source_inventory()
@@ -91,3 +137,17 @@ def test_both_real_architecture_paths_full_8000_steps_and_exact_batch_geometry(f
     assert p["batch_evidence_chain_sha256"]==f["batch_evidence_chain_sha256"]
     assert p["fixed_mask_sha256_reduced_width"] is None
     assert len(f["fixed_mask_sha256_reduced_width"])==64
+
+
+def test_generated_full_width_stream_retains_original_row_identity():
+    stream, manifest, parts = q._stream(full_width=True)
+    for split, total, per_task in (("train", 50000, 5000), ("eval", 10000, 1000)):
+        x, y = parts[split]
+        assert x.shape == (total, 512)
+        assert torch.isfinite(x).all()
+        assert manifest["partitions"][split]["features_sha256"] == tensor_content_sha256(x)
+        for stage, record in enumerate(manifest["tasks"]):
+            ids = record[split + "_original_ids"]
+            assert len(ids) == per_task
+            assert torch.equal(getattr(stream[stage], split + "_x"), x[ids])
+            assert torch.equal(getattr(stream[stage], split + "_y"), y[ids])
