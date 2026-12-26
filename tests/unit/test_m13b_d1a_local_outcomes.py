@@ -100,9 +100,113 @@ def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys):
         path.write_bytes((root / other).read_bytes() if other else b'{"private-marker":')
         with pytest.raises(ValueError, match="session blocked") as exc:
             journal.release_generated(root, receipt, **plan)
-        assert exc.value.__context__ is None
+        assert_private_error(exc.value)
         path.write_bytes(original)  # isolated test mutation only
     assert capsys.readouterr() == ("", "")
+
+
+def assert_private_error(error):
+    assert error.__context__ is None
+    trace = error.__traceback__
+    while trace:
+        frame = trace.tb_frame
+        if frame.f_globals["__name__"] == journal.__name__:
+            assert {"payload", "value", "results"}.isdisjoint(frame.f_locals)
+        trace = trace.tb_next
+
+
+def test_invalid_private_write_cannot_escape_in_traceback(tmp_path, plan):
+    with journal.generated_session(tmp_path / "session", **plan) as writer:
+        writer.start()
+        writer.running(1, 1)
+        with pytest.raises(ValueError, match="session blocked") as exc:
+            writer.finish("COMPLETE", payload={"loss": "marker"}, release=RELEASE)
+        assert_private_error(exc.value)
+        with pytest.raises(ValueError):
+            writer.close()
+
+
+@pytest.mark.parametrize("damage", ["lost", "orphan", "unknown", "prior", "missing", "bool", "late"])
+def test_interrupted_inventory_rejects_ambiguous_starts(tmp_path, plan, damage):
+    root = tmp_path / "case"
+    with journal.generated_session(root, **plan) as writer:
+        slot = writer.start()
+        writer.running(1, 1)
+        writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+        writer.start()
+        writer.running(2, 1)
+    assert journal.inspect_interruption(root, **plan)["started"] == 2
+    path = root / "001.start"
+    if damage == "lost":
+        path.unlink()
+    elif damage in ("orphan", "unknown"):
+        (root / ("002.private" if damage == "orphan" else "unexpected")).touch()
+    else:
+        record = json.loads(path.read_bytes())
+        if damage == "missing":
+            del record["prior"]
+        elif damage == "prior":
+            record["prior"] = "0"*64
+        else:
+            record["start_ms"] = True if damage == "bool" else journal.LIMIT_MS
+        path.write_bytes(journal.io._canonical(record))
+    with pytest.raises(ValueError):
+        journal.inspect_interruption(root, **plan)
+
+
+@pytest.mark.parametrize("boundary", ["worker", "commit"])
+@pytest.mark.parametrize("extra_ns", [0, 1])
+def test_exact_slot_duration_includes_commit_sync(tmp_path, plan, monkeypatch, boundary, extra_ns):
+    now = 0
+    monkeypatch.setattr(journal, "_now", lambda: now)
+    original = journal.io._write_new
+
+    def delayed(root, name, obj):
+        nonlocal now
+        head = original(root, name, obj)
+        if name == "000.commit" and boundary == "commit":
+            now += plan["cleanup_commit_margin_ms"] * 1_000_000 + extra_ns
+        return head
+
+    monkeypatch.setattr(journal.io, "_write_new", delayed)
+    with journal.generated_session(tmp_path / "case", **plan) as writer:
+        now = 1  # fractional ms start, so rounded absolute timestamps hide +1 ns
+        slot = writer.start()
+        writer.running(1, 1)
+        now += journal.TIMEOUT_MS[slot["arm"]] * 1_000_000
+        if boundary == "worker":
+            now += extra_ns
+        if extra_ns:
+            with pytest.raises(ValueError):
+                writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+            with pytest.raises(ValueError):
+                writer.close()
+        else:
+            writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+            assert writer.close()["not_started"] == 719
+
+
+def test_interrupted_inventory_checks_close_without_private_reads(tmp_path, plan, monkeypatch):
+    root = tmp_path / "session"
+    with journal.generated_session(root, **plan) as writer:
+        slot = writer.start()
+        writer.running(1, 1)
+        writer.finish("COMPLETE", payload=worker(slot, plan["pins"]), release=RELEASE)
+        writer.close()
+
+    read = journal.io._read
+
+    def control_only(path, name):
+        assert not name.endswith(".private")
+        return read(path, name)
+
+    monkeypatch.setattr(journal.io, "_read", control_only)
+    assert journal.inspect_interruption(root, **plan)["started"] == 1
+    close = root / "close"
+    record = json.loads(close.read_bytes())
+    close.write_bytes(journal.io._canonical(dict(record, started=0)))
+    with pytest.raises(ValueError):
+        journal.inspect_interruption(root, **plan)
 
 
 @pytest.mark.parametrize("state", contract.FAILURES)
