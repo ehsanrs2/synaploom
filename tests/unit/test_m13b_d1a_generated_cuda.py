@@ -361,3 +361,64 @@ def test_worker_rejects_bad_go(probe, tmp_path, monkeypatch, damage):
         probe._publish_go(tmp_path, "0"*64 if damage == "wrong_hash" else head)
     with pytest.raises(ValueError):
         probe._check_go(tmp_path, start)
+
+
+def test_orphan_dispatch_cannot_be_reclassified_as_unstarted(probe, simulated):
+    root, _ = simulated
+    report = probe.session("cpu")
+    assert probe.interruption_inventory("cpu")["started"] == 2
+    (root / report["session"] / "journal" / "001.start").unlink()
+    audit = probe.interruption_inventory("cpu")
+    assert "not_started" not in audit and "started" not in audit
+    assert audit["status"] == "BLOCKED" and not audit["retry_allowed"]
+
+
+def test_missing_device_cannot_downgrade_to_probe(probe, tmp_path, monkeypatch):
+    arm = probe.ARMS[1]
+    record = probe.guard.reservation(probe.guard.now(), 120000)
+    probe.io._write_new(tmp_path, "start", dict(record, case=arm, index=0))
+    monkeypatch.setenv("INVOCATION_ID", "a" * 32)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setattr(probe, "_allocate", lambda: pytest.fail("unbound allocation"))
+    with pytest.raises(ValueError, match="missing bound device"):
+        probe._worker(tmp_path, arm)
+
+
+def test_full_slot_index_fits_durable_reader(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
+    _, manifest = probe._session_plan("cpu")
+    manifest["slot_hashes"] = [probe.digest({"index": i}) for i in range(720)]
+    probe.io._write_new(tmp_path, "manifest", manifest)
+    assert probe.journal._read(tmp_path, "manifest")[0] == manifest
+
+
+def test_late_publication_cannot_return_success(probe, simulated, monkeypatch):
+    root, events = simulated
+    original = probe.host._elapsed_ms
+    monkeypatch.setattr(probe.host, "_elapsed_ms",
+                        lambda origin: probe.journal.LIMIT_MS + 1 if "accounted" in events
+                        else original(origin))
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    assert "accounted" in events
+    assert not probe.interruption_inventory("cpu")["retry_allowed"]
+
+
+def test_full_generated_dispatch_index(probe, simulated, monkeypatch):
+    """Optional disk rehearsal. No tensor, GPU, actual draw or private outcome."""
+    if probe.os.getenv("D1A_FULL_DISPATCH_CPU") != "1":
+        pytest.skip("explicit 720-slot disk rehearsal only")
+    plan = probe._session_plan
+
+    def full(device):
+        _, manifest = plan(device)
+        slots = [dict(slot_id=f"engineering-{i}", arm=arm, seed=13)
+                 for i, arm in enumerate((probe.ARMS + probe.ARMS[::-1]) * 180)]
+        manifest.update(slot_hashes=[probe.digest(s) for s in slots],
+                        registry_sha256=probe.digest(slots))
+        return slots, manifest
+
+    monkeypatch.setattr(probe, "_session_plan", full)
+    report = probe.session("cpu")
+    assert len(report["services"]) == 720
+    assert probe.interruption_inventory("cpu")["started"] == 720

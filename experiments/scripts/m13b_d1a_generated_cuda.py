@@ -80,11 +80,11 @@ def _namespace(device):
     return {"cpu": "guarded-cpu-v1", "cuda:0": "guarded-cuda-v1"}[device]
 
 
-def _device_uuid(device):
+def _device_uuid(device, timeout=3):
     if device == "cpu":
         return None
     raw = subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=uuid",
-                                  "--format=csv,noheader"], text=True, timeout=3).strip()
+                                  "--format=csv,noheader"], text=True, timeout=timeout).strip()
     if not raw.startswith("GPU-") or str(uuid.UUID(raw[4:])) != raw[4:]:
         raise ValueError("unknown device identity")
     return raw
@@ -107,8 +107,9 @@ def _check_dispatch(root, start):
             or manifest["device"] != device or manifest["device_uuid"] != _device_uuid(device)
             or manifest["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
             or manifest["guard_sha256"] != host._sha(GUARD.read_bytes())
-            or digest(manifest["slots"]) != manifest["registry_sha256"]
-            or slot["slot"] != manifest["slots"][index] or slot["slot"]["arm"] != start["case"]
+            or type(index) is not int or index < 0
+            or digest(slot["slot"]) != manifest["slot_hashes"][index]
+            or slot["slot"]["arm"] != start["case"]
             or slot["slot"]["seed"] != path.SEED
             or start["properties_sha256"] != digest(_properties(start["case"]))):
         raise ValueError("dispatch binding mismatch")
@@ -142,6 +143,8 @@ def _worker(root, case, child=False):
     limit = _check_window(root, start, case)
     if case in ARMS:
         guard.admit(start)
+    if ({"dispatch_sha256", "index", "journal_start"} & start.keys()) and "device" not in start:
+        raise ValueError("missing bound device")
     device = start.get("device", "cuda:0")
     visible = "" if device == "cpu" else "0"
     if (not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != visible
@@ -321,7 +324,8 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
         raise RuntimeError("release unverified")
     while gpu and _gpu_pids(_remaining(release_limit, 3)):
         time.sleep(_remaining(release_limit, .1))
-    if writer is not None and _device_uuid(device) != writer.manifest["device_uuid"]:
+    if (writer is not None and gpu
+            and _device_uuid(device, _remaining(release_limit, 3)) != writer.manifest["device_uuid"]):
         raise RuntimeError("device changed during service")
     if host._boottime_ns() >= release_limit:
         raise TimeoutError("late release observation")
@@ -399,7 +403,8 @@ def _session_plan(device):
     _, manifest, _ = path._stream(full_width=True)
     pins = _generated_pins(path.source_inventory(), manifest)
     return slots, {"kind": "D1A_ENGINEERING_SESSION_V1", "device": device,
-                   "slots": slots, "registry_sha256": digest(slots), "device_uuid": _device_uuid(device), "pins": pins,
+                   "slot_hashes": [digest(slot) for slot in slots], "registry_sha256": digest(slots),
+                   "device_uuid": _device_uuid(device), "pins": pins,
                    "launcher_sha256": host._sha(SCRIPT.read_bytes()),
                    "guard_sha256": host._sha(GUARD.read_bytes()),
                    "close_reserve_ms": journal.GENERATED_CLOSE_MS,
@@ -484,6 +489,9 @@ def _check_session(root, writer, receipt, metrics):
     batch = None
     prior = {}
     for i, ((name, running, slot, expected), service) in enumerate(zip(private_files, metrics, strict=True)):
+        saved_service, _ = journal._read(root.parent, f"{i:03}.metrics")
+        if digest(saved_service) != digest(service):
+            raise ValueError("service record changed")
         directory = ROOT / service["service"]
         release, release_hash = journal._read(directory, "release")
         observed, observed_hash = journal._read(directory, "observed")
@@ -536,11 +544,13 @@ def _session(device):
                 for slot in slots:
                     if (journal._read(root, "claim")[1] != commitment
                             or digest(writer.manifest) != digest(journal._read(writer.root, "manifest")[0])
-                            or slots != manifest["slots"] or digest(slots) != manifest["registry_sha256"]
+                            or digest(slots) != manifest["registry_sha256"]
                             or host._sha(SCRIPT.read_bytes()) != manifest["launcher_sha256"]
                             or host._sha(GUARD.read_bytes()) != manifest["guard_sha256"]):
                         raise ValueError("admission drift")
-                    metrics.append(_service(writer, device))
+                    result = _service(writer, device)
+                    io._write_new(root, f"{len(metrics):03}.metrics", result)
+                    metrics.append(result)
                 receipt = writer.close()
                 io._write_new(root, "receipt", receipt)
                 _check_session(writer.root, writer, receipt, metrics)
@@ -553,7 +563,10 @@ def _session(device):
                   "closure_ms": receipt["close_ms"], "science_executable": False}
         if host._elapsed_ms(origin) > journal.LIMIT_MS:
             raise TimeoutError("late closure")
-        verified = io._write_new(root, "verified", report)
+        # Keep the durable index bounded even for 720 service reports.
+        verified = io._write_new(root, "verified", {
+            "receipt_sha256": digest(receipt), "service_count": len(metrics),
+            "metrics_sha256": digest(metrics), "claim_sha256": commitment})
         elapsed = host._elapsed_ms(origin)
         if elapsed > journal.LIMIT_MS:
             raise TimeoutError("late verification")
@@ -578,16 +591,31 @@ def interruption_inventory(device):
             directory = root / "journal"
             journal._private(directory)
             manifest, _ = journal._read(directory, "manifest")
-            slots = manifest["slots"]
+            slots = manifest.get("slot_hashes")
+            if slots is None:  # Existing generated pair from the initial integration.
+                if digest(manifest["slots"]) != manifest["registry_sha256"]:
+                    return blocked
+                slots = [digest(slot) for slot in manifest["slots"]]
             if (claim["manifest_sha256"] != digest(manifest) or manifest["device"] != device
-                    or digest(slots) != manifest["registry_sha256"]):
+                    or not slots):
                 return blocked
             starts = sorted(directory.glob("*.start"))
+            prefixes = {f"{i:03}" for i in range(len(starts))}
+            if any(f.stem not in prefixes for f in directory.iterdir()
+                   if f.name not in {"manifest", "session.lock", "close"}):
+                return blocked
+            if any(f.stem not in prefixes for f in root.iterdir()
+                   if f.suffix in {".dispatch", ".metrics"}):
+                return blocked
+            if (directory / "close").exists():
+                close, _ = journal._read(directory, "close")
+                if close["started"] != len(starts):
+                    return blocked
             if len(starts) > len(slots):
                 return blocked
             for i, file in enumerate(starts):
                 record, head = journal._read(directory, file.name)
-                if file.name != f"{i:03}.start" or record["slot"] != slots[i]:
+                if file.name != f"{i:03}.start" or digest(record["slot"]) != slots[i]:
                     return blocked
                 if (root / f"{i:03}.dispatch").exists():
                     link, _ = journal._read(root, f"{i:03}.dispatch")
