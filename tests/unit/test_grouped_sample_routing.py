@@ -123,3 +123,34 @@ def test_unsupported_input_and_nonfinite():
     with pytest.raises(ValueError, match='nonfinite'):
         ref(torch.full_like(x, float('nan')))
     assert before == model_state_sha256(model)
+
+
+def test_b03_momentum_updates_and_checkpoint_against_row_reference():
+    from copy import deepcopy
+
+    model, x = fixture(7, 4, 2, "cpu")
+    wrappers = [SampleRoutingReference(model), GroupedSampleRouting(deepcopy(model))]
+    def optimizer(module):
+        return torch.optim.SGD(module.parameters(), lr=.01, momentum=.9, weight_decay=.001)
+
+    opts = list(map(optimizer, wrappers))
+    for step, batch in enumerate((x, x[:1], x.flip(0))):
+        for wrapper, opt in zip(wrappers, opts):
+            opt.zero_grad(set_to_none=True)
+            out = wrapper(batch)
+            torch.nn.functional.cross_entropy(out.logits, torch.arange(len(batch)) % 3).backward()
+            opt.step()
+        for a, b in zip(*[list(w.parameters()) for w in wrappers], strict=True):
+            torch.testing.assert_close(a, b, atol=1e-6, rtol=1e-5)
+            torch.testing.assert_close(opts[0].state.get(a, {}).get("momentum_buffer"),
+                                       opts[1].state.get(b, {}).get("momentum_buffer"),
+                                       atol=1e-6, rtol=1e-5)
+        if step == 0:
+            restored = GroupedSampleRouting(deepcopy(model))
+            with torch.no_grad():
+                for parameter in restored.parameters():
+                    parameter.zero_()
+            restored.load_state_dict(deepcopy(wrappers[1].state_dict()))
+            restored_opt = optimizer(restored)
+            restored_opt.load_state_dict(deepcopy(opts[1].state_dict()))
+            wrappers[1], opts[1] = restored, restored_opt
