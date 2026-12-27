@@ -22,7 +22,7 @@ def replay(traces, *, setup_ms, margin_ms, close_ms, stress_percent=100, timeout
     reason = "REPLAY_FITS"
     for i, (slot, (end, occupied)) in enumerate(zip(slots, traces)):
         arm = slot["arm"]
-        if elapsed + TIMEOUT_MS[arm] + margin_ms > LIMIT_MS:
+        if elapsed + TIMEOUT_MS[arm] + margin_ms + close_ms > LIMIT_MS:
             reason = "RESERVATION_BLOCK"
             break
         deadlines = slot_deadlines(arm, start_ms=elapsed, cleanup_commit_margin_ms=margin_ms)

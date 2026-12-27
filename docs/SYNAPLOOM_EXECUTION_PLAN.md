@@ -159,3 +159,4 @@ Decision and reason / bounded claim / next ID or named blocker:
 - [x] [Generated B01/B02 competition and B03 scheduled checkpoint tests](research/B01_STREAM.md). Adaptive recruitment and GPU equivalence remain open.
 - [x] Generated single-claim 720-slot fixture and live generated CUDA supervisor-loss observation. [Resource ledger](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Exact phase-specific fault coverage remains open.
 - [x] Generated RTX 3060 boundary hangs after allocation and first optimizer step with disposable owner loss. Both released. Production integration and final budget review remain open.
+- [x] Generated guard ABBA and ordered stress replay including separate pre-dispatch closure reservation. [Evidence and changed historical scenario](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Production D4 remains open.

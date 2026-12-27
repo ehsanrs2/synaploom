@@ -194,3 +194,18 @@ Run tests/unit/test_d1a_live_cuda_loss.py one phase at a time with D1A_CUDA_LOSS
 Both passed and retained blocked records. The test shortens the guard reservation to 30 s. It does not simulate a blocked kernel call or driver hang. **Engineering 1,216 / 7,200 s, 5,984 s remaining. Scientific 0 / 108,000 s.** No result supports expanding the resource ceiling.
 
 Review identified a marker publication race. After switching to a hard link following the durable pending write and arranging owner termination before service wait on error, optimizer boundary 8004ce2ab9fa4396b07b1583480dc4f1 passed in 4.33 s wall, release observed at 186.095715 ms. Additional charge 5 s. **Engineering 1,221 / 7,200 s, 5,979 s remaining. Scientific 0 / 108,000 s.** The new launcher also binds the full reservation hash through observation and release. A separate CPU regression shifts origin and deadline together after closure and requires rejection.
+
+### Guarded integrated session at 210264e, 2026-12-27
+
+Generated ABBA session 5dac2dfe83de4549b7df1766d2d72a70 used the guarded user services and local journal. The CPU test suite ran concurrently. No protected data or draw. All four exits and releases verified and the post-closure repeat and exposure checks passed. Command wall 354.70 s. Charge 355 s including startup. **Engineering 1,576 / 7,200 s, 5,624 s remaining. Scientific 0 / 108,000 s.** No compute PID remained. Three-second device samples peaked at 60 °C, 45% utilization and 589 MiB in use across the device. These samples do not bound instantaneous peaks.
+
+| Arm | Exit ms | Through durable commit ms |
+|---|---:|---:|
+| Progressive | 120063 | 120095 |
+| Fixed | 56261 | 56291 |
+| Fixed | 56655 | 56689 |
+| Progressive | 120065 | 120094 |
+
+Closure 353448 ms, through verification 353461 ms. Both exit and overhead components fall within the earlier combined stress inputs. The [ordered replay](../../../tests/unit/test_m13b_d1a_timing_replay.py) therefore retains the larger historical inputs. With a separate prospective 10 s closure reserve, baseline, 125% and 150% consume 66393.560, 82987.040 and 99580.520 s for 720 trajectories. At 170%, 688 start and 32 are withheld. Timeout injections at indices 718 and 719 at 150% stop without retry or inference.
+
+**Admission correction.** Earlier replay charged closure at the end but did not reserve it before dispatch. In the first integrated session's 170% scenario, before the final slot 311883 ms remain (108000000 minus 107688117). This covers 310000 ms for the worker and cleanup but falls short of 320000 ms including closure. Revised replay stops at 719. Historical observations remain unchanged. The new generated transaction and integrated session reserve closure before START. Legacy standalone fixtures retain their V1 behavior. These provisional 10 s reserves cover distinct intervals. No OS bound on scheduling, driver release or durable storage has been established. D4 remains HOLD.

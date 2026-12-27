@@ -577,3 +577,8 @@ Generated CPU pair 136c086554a3461491eeb217aa517a05 completed through verificati
 Two opt-in generated fixed_sparse_mlp CUDA boundary tests passed using the d57486c guard. Allocation and optimizer post-hook release observations took 129.7 and 143.1 ms respectively. [Methods and charges](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). No study endpoints were observed.
 
 Review follow-up. Atomic marker publication passed a separate optimizer interruption test, 4.33 s wall, charged 5 s. CPU control and live guard tests passed 25 cases including a shifted reservation, with the opt-in GPU case skipped during CPU testing.
+
+### 2026-12-27 · Guarded generated ABBA and prospective closure reserve
+
+[Engineering ledger](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Session at 210264e verified through 353461 ms. Full command charged 355 s. The historical combined stress envelope remains conservative for these four observations. Reserving final closure in advance changes one prior 170% scenario to stop after 719 slots. Combined 170% stops at 688. No scientific inference.
+Local validation of the closure-reserve change passed 83 tests including the generated 720-slot transaction, shifted reservation, exact fit, one-millisecond shortfall and live CPU guard cases.

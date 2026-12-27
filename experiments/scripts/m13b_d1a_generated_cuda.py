@@ -326,6 +326,7 @@ def _session_plan(device):
                    "slots": slots, "registry_sha256": digest(slots), "pins": pins,
                    "launcher_sha256": host._sha(SCRIPT.read_bytes()),
                    "guard_sha256": host._sha(GUARD.read_bytes()),
+                   "close_reserve_ms": journal.GENERATED_CLOSE_MS,
                    "cleanup_commit_margin_ms": MARGIN_MS, "science_executable": False}
 
 
@@ -437,6 +438,7 @@ def _session(device):
         slots, manifest = _session_plan(device)
         metrics = []
         with journal._new_writer(root / "journal", origin, slots, manifest) as writer:
+            writer.close_reserve_ms = manifest["close_reserve_ms"]
             try:
                 for slot in slots:
                     metrics.append(_service(writer, device))

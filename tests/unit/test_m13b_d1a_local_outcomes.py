@@ -459,3 +459,14 @@ def test_one_shot_withholds_on_interruption(tmp_path, plan, damage):
     plan["cleanup_commit_margin_ms"] += 1
     with pytest.raises(FileExistsError), journal.generated_transaction(tmp_path, **plan):
         pytest.fail("changed configuration must not bypass the claim")
+
+
+def test_transaction_reserves_close_before_start(tmp_path, plan, monkeypatch):
+    with journal.generated_transaction(tmp_path, **plan) as writer:
+        cap = journal.TIMEOUT_MS[writer.slots[0]["arm"]]
+        elapsed = journal.LIMIT_MS - cap - writer.margin - journal.GENERATED_CLOSE_MS + 1
+        monkeypatch.setattr(journal, "_now", lambda: writer.origin + elapsed * 1_000_000)
+        with pytest.raises(ValueError, match="insufficient remaining"):
+            writer.start()
+        assert not (writer.root / "000.start").exists()
+    assert journal.inspect_generated_transaction(tmp_path, **plan)["status"] == "BLOCKED"
