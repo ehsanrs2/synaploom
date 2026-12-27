@@ -41,7 +41,7 @@ def _bind_fullwidth_bundle(bundle, *, row_pin):
 
 
 def _compose_admitted_trajectory(*, arm, seed, feature_path: Path, source_pin,
-                                 row_pin, mask_pin, device):
+                                 row_pin, mask_pin, device, profile=None):
     """Future private worker body. No enabled caller in this revision.
 
     Candidate identities alone are insufficient to authorize this body.
@@ -63,13 +63,29 @@ def _compose_admitted_trajectory(*, arm, seed, feature_path: Path, source_pin,
     identity = admission.fullwidth_model_candidate()
     if identity["fullwidth_mask_sha256_candidate"] != mask_pin:
         raise ValueError("full-width mask identity mismatch")
+    return _execute_bound(arm=arm, seed=seed, stream=stream, manifest=witness_manifest,
+                          parts=parts, source=source_pin, mask=mask_pin, admitted_rows=row_pin,
+                          feature=H1A2_FEATURE_SHA256, device=device, profile=profile)
+
+
+def _execute_bound(*, arm, seed, stream, manifest, parts, source, mask, admitted_rows,
+                   feature, device, profile):
+    """Common computation and private publication envelope after input binding."""
+    from synaploom.research.m13b_d1a_local_outcomes import validate_payload
+    from synaploom.research.m13b_d1a_actual_cpu_training_path import _digest
+
+    pins = dict(source_inventory_sha256=_digest(source), fixed_mask_sha256=mask,
+                original_row_manifest_sha256=_digest(manifest),
+                admitted_row_manifest_sha256=admitted_rows, feature_sha256=feature)
     result = _run_witnessed_trajectory(
-        arm,stream=stream,manifest=witness_manifest,parts=parts,
-        proto=h1a2_protocol(),seed=seed,device=device,
-        expected_source=source_pin,expected_mask=mask_pin)
-    return {**result,"admitted_row_manifest_sha256":row_pin,
-            "feature_sha256":H1A2_FEATURE_SHA256,
-            "arm":arm,"seed":seed,"science_executable":False}
+        arm, stream=stream, manifest=manifest, parts=parts,
+        proto=h1a2_protocol(), seed=seed, device=device, expected_source=source,
+        expected_mask=mask, generated_profile=profile)
+    slot = dict(arm=arm, seed=seed)
+    payload = dict(result, **slot, admitted_row_manifest_sha256=admitted_rows,
+                   feature_sha256=feature, science_executable=False)
+    validate_payload(slot, pins, payload)
+    return payload
 
 
 def run_science_slot(*args, **kwargs):

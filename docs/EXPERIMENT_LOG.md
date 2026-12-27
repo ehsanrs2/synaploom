@@ -582,3 +582,9 @@ Review follow-up. Atomic marker publication passed a separate optimizer interrup
 
 [Engineering ledger](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Session at 210264e verified through 353461 ms. Full command charged 355 s. The historical combined stress envelope remains conservative for these four observations. Reserving final closure in advance changes one prior 170% scenario to stop after 719 slots. Combined 170% stops at 688. No scientific inference.
 Local validation of the closure-reserve change passed 83 tests including the generated 720-slot transaction, shifted reservation, exact fit, one-millisecond shortfall and live CPU guard cases.
+
+### 2026-12-27 · D4 one-shot integration
+
+The generated CPU pair at 1a9ccc6 completed through closure at 170932 ms and through accounting at 170948 ms. The guarded-cpu-v1 claim is consumed. Do not repeat. Later changes compacted the service index, bounded the release UUID query, refused missing device fields and rejected orphan evidence. A disposable simulated rehearsal of those changes used the real writer and scheduler with mock services, payload validation and release. It completed 720 slots in 48555 ms and counted 720 starts on recovery. This is bookkeeping under simulation, not training or a production time estimate. Reproduction for changed code only uses D1A_FULL_DISPATCH_CPU=1 with test_full_generated_dispatch_index. No real registry or protected results were used.
+
+291 tests passed and two skipped across D1-A, live CPU guard and B01 before adding the optional rehearsal wrapper. The 17 interruption boundaries include partial session publication and durable receipt/accounting boundaries. No new engineering or scientific GPU seconds. [Finite acceptance review](research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). D4 HOLD.

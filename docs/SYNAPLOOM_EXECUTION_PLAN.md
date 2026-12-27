@@ -160,3 +160,8 @@ Decision and reason / bounded claim / next ID or named blocker:
 - [x] Generated single-claim 720-slot fixture and live generated CUDA supervisor-loss observation. [Resource ledger](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Exact phase-specific fault coverage remains open.
 - [x] Generated RTX 3060 boundary hangs after allocation and first optimizer step with disposable owner loss. Both released. Production integration and final budget review remain open.
 - [x] Generated guard ABBA and ordered stress replay including separate pre-dispatch closure reservation. [Evidence and changed historical scenario](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Production D4 remains open.
+
+### A04 finite exit review following #103
+
+- [x] [Acceptance matrix and resource model](research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). Common claim, dispatch mapping, worker composition and interrupted inventory exercised with generated inputs.
+- [ ] D4 HOLD. Resolve physical lease and bounded release assumptions, then bind the final immutable production inputs to the reviewed runner and recheck affected gates only. No scientific draw, launch or retry.

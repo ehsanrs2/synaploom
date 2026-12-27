@@ -72,6 +72,7 @@ def test_other_compute_user_blocks_before_launch(probe, monkeypatch, tmp_path):
 
 
 def test_engineering_schedule_is_separate_and_fixed(probe, monkeypatch):
+    monkeypatch.setattr(probe, "_device_uuid", lambda device: None)
     monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
     for device, order in (("cpu", probe.ARMS), ("cuda:0", probe.ARMS + probe.ARMS[::-1])):
         slots, manifest = probe._session_plan(device)
@@ -92,7 +93,7 @@ def simulated(probe, tmp_path, monkeypatch):
     monkeypatch.setattr(probe.host, "preflight", lambda: {"status": "READY"})
     monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
     monkeypatch.setattr(probe.host, "_valid_cgroup_path", lambda group: True)
-    monkeypatch.setattr(probe.host, "_show", lambda cmd, unit: {"ControlGroup": "/mock/" + unit})
+    monkeypatch.setattr(probe.host, "_show", lambda cmd, unit: {"ControlGroup": "/mock/" + unit, "InvocationID": "a"*32})
     monkeypatch.setattr(probe.host, "_wait_release", lambda *args: (True, True, True))
     monkeypatch.setattr(probe.host, "_proc_start_ticks", lambda pid: pid + 20)
     monkeypatch.setattr(probe.journal, "validate_payload", lambda *args: None)
@@ -124,12 +125,12 @@ def simulated(probe, tmp_path, monkeypatch):
     def launch(directory, arm, unit, device):
         nonlocal pid
         pid += 1
-        assert events[-2:] == [f"{pid-101:03}.start", "start"]
+        assert events[-3:] == [f"{pid-101:03}.start", f"{pid-101:03}.dispatch", "start"]
         (directory / "guard").write_text("99")
-        record(directory, "ready", {"pid": pid})
-        commitment = record(directory, "private", {"batch_evidence_chain_sha256": "b"*64,
+        probe.io._write_new(directory, "ready", {"pid": pid})
+        commitment = probe.io._write_new(directory, "private", {"batch_evidence_chain_sha256": "b"*64,
                                                     "arm": arm, "private_marker": True})
-        record(directory, "worker", dict(private_sha256=commitment, core_ms=1, **profile(),
+        probe.io._write_new(directory, "worker", dict(private_sha256=commitment, core_ms=1, **profile(),
                                           peak_allocated=0, peak_reserved=0))
         return Service()
 
@@ -144,10 +145,10 @@ def test_supervised_cpu_pair_orders_durable_records(probe, simulated):
     assert report["occupied_ms"] >= report["closure_ms"]
     assert not report["science_executable"] and "private_marker" not in repr(report)
     assert [s["case"] for s in report["services"]] == list(probe.ARMS)
-    assert events.index("000.running") < events.index("go") < events.index("release")
+    assert events.index("000.running") < events.index("pending-go") < events.index("release")
     assert events.index("release") < events.index("000.private") < events.index("000.commit")
     assert events.index("000.commit") < events.index("001.start")
-    assert events[-3:] == ["close", "receipt", "verified"]
+    assert events[-4:] == ["close", "receipt", "verified", "accounted"]
     assert (root / report["session"] / "journal" / "001.private").exists()
 
 
@@ -289,7 +290,8 @@ def test_late_go_blocks_training(probe, tmp_path, monkeypatch):
     case = probe.ARMS[1]
     probe.io._write_new(tmp_path, "start", {"case": case, "origin": 10, "device": "cuda:0"})
     probe.io._write_new(tmp_path, "go", {})
-    ticks = iter([10, 120_000_000_010])
+    monkeypatch.setattr(probe, "_check_dispatch", lambda *a: None)
+    ticks = iter([10, 10, 120_000_000_010])
     monkeypatch.setattr(probe.host, "_boottime_ns", lambda: next(ticks))
     monkeypatch.setenv("INVOCATION_ID", "generated")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
@@ -310,3 +312,113 @@ def test_guard_rejects_stale_identity_or_clock(probe, field, monkeypatch):
     record[field] = 11 if field == "origin" else 10
     with pytest.raises(RuntimeError, match="stale"):
         guard.admit(record)
+
+
+@pytest.mark.parametrize("cut", [
+    "claim", "manifest", "000.start", "000.dispatch", "start", "ready", "pending-go",
+    "private", "worker", "release", "000.private", "000.terminal", "000.commit",
+    "close", "receipt", "verified", "accounted",
+])
+def test_interrupt_never_reopens_session(probe, simulated, monkeypatch, cut):
+    root, events = simulated
+    original = probe.io._write_new
+
+    def interrupt(directory, name, obj):
+        head = original(directory, name, obj)
+        if name == cut:
+            raise KeyboardInterrupt
+        return head
+
+    monkeypatch.setattr(probe.io, "_write_new", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        probe.session("cpu")
+    monkeypatch.setattr(probe.io, "_write_new", original)
+    audit = probe.interruption_inventory("cpu")
+    assert audit["status"] == "BLOCKED" and audit["withheld_ms"] == probe.journal.LIMIT_MS
+    assert not audit["retry_allowed"] and not audit["release_verified"]
+    if cut != "claim":
+        assert audit["started"] == events.count("000.start") + events.count("001.start")
+    before = events.copy()
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    assert events == before
+
+
+@pytest.mark.parametrize("damage", ["empty", "wrong_hash", "wrong_pid", "wrong_invocation"])
+def test_worker_rejects_bad_go(probe, tmp_path, monkeypatch, damage):
+    monkeypatch.setenv("INVOCATION_ID", "a" * 32)
+    start = {"unit": "abc.service"}
+    reservation = probe.io._write_new(tmp_path, "start", start)
+    pid = probe.os.getpid()
+    observed = dict(group="/mock/abc.service", reservation_sha256=reservation,
+                    invocation=("b" if damage == "wrong_invocation" else "a") * 32,
+                    identities=[dict(pid=pid + int(damage == "wrong_pid"),
+                                     start_ticks=probe.guard.ticks(pid))])
+    head = probe.io._write_new(tmp_path, "observed", observed)
+    if damage == "empty":
+        (tmp_path / "go").touch()
+    else:
+        probe._publish_go(tmp_path, "0"*64 if damage == "wrong_hash" else head)
+    with pytest.raises(ValueError):
+        probe._check_go(tmp_path, start)
+
+
+def test_orphan_dispatch_cannot_be_reclassified_as_unstarted(probe, simulated):
+    root, _ = simulated
+    report = probe.session("cpu")
+    assert probe.interruption_inventory("cpu")["started"] == 2
+    (root / report["session"] / "journal" / "001.start").unlink()
+    audit = probe.interruption_inventory("cpu")
+    assert "not_started" not in audit and "started" not in audit
+    assert audit["status"] == "BLOCKED" and not audit["retry_allowed"]
+
+
+def test_missing_device_cannot_downgrade_to_probe(probe, tmp_path, monkeypatch):
+    arm = probe.ARMS[1]
+    record = probe.guard.reservation(probe.guard.now(), 120000)
+    probe.io._write_new(tmp_path, "start", dict(record, case=arm, index=0))
+    monkeypatch.setenv("INVOCATION_ID", "a" * 32)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setattr(probe, "_allocate", lambda: pytest.fail("unbound allocation"))
+    with pytest.raises(ValueError, match="missing bound device"):
+        probe._worker(tmp_path, arm)
+
+
+def test_full_slot_index_fits_durable_reader(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe.path, "_stream", lambda **kw: (None, {"partitions": {}}, None))
+    _, manifest = probe._session_plan("cpu")
+    manifest["slot_hashes"] = [probe.digest({"index": i}) for i in range(720)]
+    probe.io._write_new(tmp_path, "manifest", manifest)
+    assert probe.journal._read(tmp_path, "manifest")[0] == manifest
+
+
+def test_late_publication_cannot_return_success(probe, simulated, monkeypatch):
+    root, events = simulated
+    original = probe.host._elapsed_ms
+    monkeypatch.setattr(probe.host, "_elapsed_ms",
+                        lambda origin: probe.journal.LIMIT_MS + 1 if "accounted" in events
+                        else original(origin))
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    assert "accounted" in events
+    assert not probe.interruption_inventory("cpu")["retry_allowed"]
+
+
+def test_full_generated_dispatch_index(probe, simulated, monkeypatch):
+    """Optional disk rehearsal. No tensor, GPU, actual draw or private outcome."""
+    if probe.os.getenv("D1A_FULL_DISPATCH_CPU") != "1":
+        pytest.skip("explicit 720-slot disk rehearsal only")
+    plan = probe._session_plan
+
+    def full(device):
+        _, manifest = plan(device)
+        slots = [dict(slot_id=f"engineering-{i}", arm=arm, seed=13)
+                 for i, arm in enumerate((probe.ARMS + probe.ARMS[::-1]) * 180)]
+        manifest.update(slot_hashes=[probe.digest(s) for s in slots],
+                        registry_sha256=probe.digest(slots))
+        return slots, manifest
+
+    monkeypatch.setattr(probe, "_session_plan", full)
+    report = probe.session("cpu")
+    assert len(report["services"]) == 720
+    assert probe.interruption_inventory("cpu")["started"] == 720
