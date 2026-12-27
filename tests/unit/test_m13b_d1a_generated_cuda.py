@@ -28,12 +28,18 @@ def test_fixed_arm_limits_and_no_scientific_case(probe):
         generated._generated_payload("other", device="cuda:0")
 
 
+def profile():
+    return dict(momentum_bytes=12, train_window_ns=1, eval_window_ns=1, batch_check_ns=1,
+                post_step_check_ns=1, count_check_ns=1)
+
+
 def test_control_never_forwards_private_extras(probe):
-    public = dict(core_ms=10, peak_allocated=1, peak_reserved=2)
+    public = dict(core_ms=10, peak_allocated=1, peak_reserved=2, **profile())
     worker = dict(public, private_sha256="a"*64)
     assert probe._public_metrics(worker, "a"*64) == public
     for change in (dict(private_sha256="b"*64), dict(loss=1), dict(peak_reserved=True),
-                   dict(core_ms=-1), dict(science_executable=True)):
+                   dict(core_ms=-1), dict(science_executable=True), dict(momentum_bytes=0),
+                   dict(train_window_ns=10_000_000), dict(count_check_ns=True)):
         with pytest.raises(RuntimeError, match="evidence mismatch"):
             probe._public_metrics(dict(worker, **change), "a"*64)
 
@@ -122,7 +128,7 @@ def simulated(probe, tmp_path, monkeypatch):
         record(directory, "ready", {"pid": pid})
         commitment = record(directory, "private", {"batch_evidence_chain_sha256": "b"*64,
                                                     "arm": arm, "private_marker": True})
-        record(directory, "worker", dict(private_sha256=commitment, core_ms=1,
+        record(directory, "worker", dict(private_sha256=commitment, core_ms=1, **profile(),
                                           peak_allocated=0, peak_reserved=0))
         return Service()
 
@@ -194,3 +200,32 @@ def test_damage_after_closure_blocks_verification(probe, simulated, monkeypatch,
         probe.session("cpu")
     assert exc.value.__context__ is None
     assert "receipt" in events and "blocked" in events and "verified" not in events
+
+
+def test_profile_disjoint_windows_and_error_propagation(probe, monkeypatch):
+    from types import SimpleNamespace
+    times = iter((1, 3, 10, 14, 30, 32, 35, 38, 42, 43, 45))
+    monkeypatch.setattr(probe.path.time, "clock_gettime_ns", lambda clock: next(times))
+    seen = []
+
+    def step(opt, args, kwargs):
+        seen.append((opt, args, kwargs))
+
+    def observe(phase):
+        if phase == "invalid":
+            raise ValueError("invalid batch")
+        witness.pending_train = phase == "train"
+
+    witness = SimpleNamespace(batch=observe, post_step=step, count=seen.append)
+    measured = {}
+    batch, post, count = probe.path._profile_callbacks(witness, measured)
+    batch("train")
+    post("optimizer", (), {})
+    batch("eval")
+    batch("eval")
+    count("count")
+    assert seen == [("optimizer", (), {}), "count"]
+    assert measured == dict(train_window_ns=7, eval_window_ns=7, batch_check_ns=7,
+                            post_step_check_ns=4, count_check_ns=1)
+    with pytest.raises(ValueError, match="invalid batch"):
+        batch("invalid")

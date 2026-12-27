@@ -79,13 +79,14 @@ def _worker(root, case, child=False):
         while not (root / "go").exists():
             time.sleep(.02)
     begin = host._boottime_ns()
-    evidence = _generated_payload(case, device=device)
+    profile = {}
+    evidence = _generated_payload(case, device=device, profile=profile)
     if device == "cuda:0":
         torch.cuda.synchronize()
     elapsed = host._elapsed_ms(begin)
     # No score or outcome hash on stdout, stderr or in service properties.
     commitment = io._write_new(root, "private", evidence)
-    io._write_new(root, "worker", {"private_sha256": commitment,
+    io._write_new(root, "worker", {"private_sha256": commitment, **profile,
                                     "core_ms": elapsed,
                                     "peak_allocated": torch.cuda.max_memory_allocated() if visible else 0,
                                     "peak_reserved": torch.cuda.max_memory_reserved() if visible else 0})
@@ -121,9 +122,13 @@ def _markers(root, expected):
 
 
 def _public_metrics(worker, actual):
-    keys = {"core_ms", "peak_allocated", "peak_reserved"}
+    phases = {"train_window_ns", "eval_window_ns", "batch_check_ns", "post_step_check_ns",
+              "count_check_ns"}
+    keys = {"core_ms", "peak_allocated", "peak_reserved", "momentum_bytes"} | phases
     if (set(worker) != keys | {"private_sha256"} or worker["private_sha256"] != actual
-            or any(type(worker[k]) is not int or worker[k] < 0 for k in keys)):
+            or any(type(worker[k]) is not int or worker[k] < 0 for k in keys)
+            or not worker["momentum_bytes"]
+            or sum(worker[k] for k in phases) > worker["core_ms"] * 1_000_000):
         raise RuntimeError("private evidence mismatch")
     return {key: worker[key] for key in keys}
 
