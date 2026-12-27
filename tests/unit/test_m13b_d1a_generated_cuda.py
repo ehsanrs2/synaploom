@@ -229,3 +229,38 @@ def test_profile_disjoint_windows_and_error_propagation(probe, monkeypatch):
                             post_step_check_ns=4, count_check_ns=1)
     with pytest.raises(ValueError, match="invalid batch"):
         batch("invalid")
+
+
+def test_cleanup_waits_share_boottime_cutoff(probe, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    now = probe._worker_limit(0, probe.ARMS[1])
+    limit = probe._cleanup_limit(0, probe.ARMS[1])
+    assert limit - now == 8_000_000_000
+    monkeypatch.setattr(probe.host, "_boottime_ns", lambda: now)
+    waits = []
+
+    def advance(timeout):
+        nonlocal now
+        waits.append(timeout)
+        now += round(timeout * 1e9)
+
+    def manager(*args, **kwargs):
+        advance(kwargs["timeout"])
+
+    def release(*args):
+        advance(2)
+        return True, True, True
+
+    def device(timeout):
+        advance(timeout)
+        return set()
+
+    monkeypatch.setattr(probe.subprocess, "run", manager)
+    monkeypatch.setattr(probe.host, "_wait_release", release)
+    monkeypatch.setattr(probe, "_gpu_pids", device)
+    probe.io._write_new(tmp_path, "observed", {"group": "test", "identities": []})
+    proc = SimpleNamespace(wait=advance)
+    assert not probe._stop_and_check(tmp_path, "test", proc, "cuda:0", limit)
+    assert waits == [3, 2, 2, 1] and now == limit
+    assert not probe._stop_and_check(tmp_path, "test", proc, "cuda:0", limit)
+    assert waits == [3, 2, 2, 1]

@@ -1,4 +1,6 @@
+from fractions import Fraction
 from importlib.util import module_from_spec, spec_from_file_location
+from math import ceil
 from pathlib import Path
 
 import pytest
@@ -81,3 +83,40 @@ def test_integrated_measurements_do_not_establish_uniform_feasibility():
     assert fixed["status"] == progressive["status"] == "TIMEOUT"
     earlier = timing.stress_table({p: (124508, 124996), f: (57459, 57978)})[3]
     assert earlier["status"] == "RESERVATION_BLOCK" and earlier["not_started"] == 26
+
+
+def test_multi_session_limits_include_first_fixed_after_idle():
+    p, f = timing.ARMS
+    # Max exit over all sessions, max post-exit tail from the two integrated
+    # sessions, and worst whole-session residual (including rounding) per slot.
+    unprofiled = [(p, 119184, 119266), (f, 56085, 56152), (f, 55856, 55987), (p, 116692, 116792)]
+    profiled = [(p, 117172, 117280), (f, 56144, 56227), (f, 55548, 55636), (p, 117431, 117508)]
+    residual = max(total - sum(t[2] - 1 for t in trace) for total, trace in
+                   [(348580, unprofiled), (347013, profiled)])
+    assert residual == 387
+    pair = {}
+    for arm, other_exit in [(p, 124508), (f, 58848)]:
+        group = [(end, stop) for case, end, stop in unprofiled + profiled if case == arm]
+        exit_ms = max([other_exit] + [e for e, _ in group])
+        tail = max(stop - end for end, stop in group) + 1
+        pair[arm] = exit_ms, exit_ms + tail + residual
+    assert pair == {p: (124508, 125004), f: (58848, 59367)}
+    results = timing.stress_table(pair)
+    assert [r["occupied_ms"] for r in results[:3]] == [66393560, 82987040, 99580520]
+    assert results[3]["not_started"] == 32
+    assert results[4]["status"] == results[5]["status"] == "TIMEOUT"
+    traces = [pair[p], pair[f], pair[f], pair[p]] * 180
+    for pct, expected in ((162, 720), (163, 718)):
+        result = timing.replay(traces, setup_ms=10000, margin_ms=10000, close_ms=10000,
+                               stress_percent=pct)
+        # Independently sum pre-slot elapsed times. A 420-second pair of
+        # individual caps does not substitute for the actual ordered ledger.
+        used = 10000
+        for index, (arm, (end, through)) in enumerate(zip((p, f, f, p) * 180, traces)):
+            reservation = 310000 if arm == p else 130000
+            if used + reservation > 108000000:
+                assert index == expected
+                break
+            used += ceil(Fraction(end * pct, 100)) + ceil(Fraction((through - end) * pct, 100))
+        assert result["attempts"] == expected
+        assert result["occupied_ms"] == used + 10000

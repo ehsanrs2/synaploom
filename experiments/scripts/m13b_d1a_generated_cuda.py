@@ -21,10 +21,29 @@ ROOT = Path.home() / ".local/state/synaploom/m13b-d1a/engineering"
 SCRIPT = Path(__file__).resolve()
 
 
-def _gpu_pids():
+MARGIN_MS = 10_000
+WRITE_RESERVE_MS = 2_000
+
+
+def _worker_limit(origin, case):
+    return origin + TIMEOUT_MS.get(case, 25_000) * 1_000_000
+
+
+def _cleanup_limit(origin, case):
+    return _worker_limit(origin, case) + (MARGIN_MS - WRITE_RESERVE_MS) * 1_000_000
+
+
+def _remaining(limit_ns, cap):
+    left = (limit_ns - host._boottime_ns()) / 1e9
+    if left <= 0:
+        raise TimeoutError("engineering wait budget exhausted")
+    return min(left, cap)
+
+
+def _gpu_pids(timeout=3):
     raw = subprocess.check_output(
         ["nvidia-smi", "-i", "0", "--query-compute-apps=pid",
-         "--format=csv,noheader,nounits"], text=True, timeout=3)
+         "--format=csv,noheader,nounits"], text=True, timeout=timeout)
     return {int(line) for line in raw.splitlines() if line.strip()}
 
 
@@ -97,7 +116,7 @@ def _properties(case):
         raise ValueError("unsupported generated probe")
     props = systemd_service_properties(
         case if case in ARMS else ARMS[1], startup_ms=5000,
-        stop_ms=host.STOP_MS, cleanup_commit_margin_ms=10_000)
+        stop_ms=host.STOP_MS, cleanup_commit_margin_ms=MARGIN_MS)
     if case not in ARMS:
         props["RuntimeMaxSec"] = "20000ms"
     return props
@@ -147,7 +166,8 @@ def _exit_matches(case, code, state):
 
 def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
     expected = 2 if case in ("stop", "crash") else 1
-    limit_ns = origin + TIMEOUT_MS.get(case, 25_000) * 1_000_000
+    limit_ns = _worker_limit(origin, case)
+    cleanup_ns = _cleanup_limit(origin, case)
     gpu = device == "cuda:0"
     while host._boottime_ns() < limit_ns and proc.poll() is None:
         state = host._show("systemctl", unit)
@@ -156,7 +176,7 @@ def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
             members = Path("/sys/fs/cgroup", group.lstrip("/"), "cgroup.procs")
             pids = {int(x) for x in members.read_text().split()}
             if (len(pids) == expected and pids == _markers(root, expected)
-                    and (not gpu or pids == _gpu_pids())):
+                    and (not gpu or pids == _gpu_pids(_remaining(limit_ns, 3)))):
                 identities = [{"pid": p, "start_ticks": host._proc_start_ticks(p)}
                               for p in sorted(pids)]
                 if all(i["start_ticks"] for i in identities):
@@ -186,11 +206,15 @@ def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
     code = proc.returncode
     exit_ns = writer.observe_exit() if writer is not None else host._boottime_ns()
     end = (exit_ns - origin + 999_999) // 1_000_000
-    released, _, _ = host._wait_release(group, identities, time.monotonic() + 5)
-    while gpu and _gpu_pids() and host._boottime_ns() < limit_ns + 7_000_000_000:
-        time.sleep(.1)
-    if not released or (gpu and _gpu_pids()):
+    release_limit = min(cleanup_ns, exit_ns + 7_000_000_000)
+    released, _, _ = host._wait_release(
+        group, identities, time.monotonic() + _remaining(release_limit, 5))
+    if not released:
         raise RuntimeError("release unverified")
+    while gpu and _gpu_pids(_remaining(release_limit, 3)):
+        time.sleep(_remaining(release_limit, .1))
+    if host._boottime_ns() >= release_limit:
+        raise TimeoutError("late release observation")
     terminal = host._show("systemctl", unit) if case in ("stop", "crash") else {}
     release_ms = host._elapsed_ms(origin)
     release = io._write_new(root, "release", {"elapsed_ms": release_ms,
@@ -245,13 +269,13 @@ def probe(case):
             proc = _launch(root, case, unit)
             report = _observe(root, unit, case, proc, origin)
         except BaseException:
-            released = _stop_and_check(root, unit, proc, "cuda:0")
+            released = _stop_and_check(root, unit, proc, "cuda:0", _cleanup_limit(origin, case))
             io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin),
                                             "release_observed": released})
             raise
         io._write_new(root, "close", report)
         elapsed = host._elapsed_ms(origin)
-        if elapsed > TIMEOUT_MS.get(case, 25_000) + 10_000:
+        if elapsed > TIMEOUT_MS.get(case, 25_000) + MARGIN_MS:
             raise RuntimeError("engineering cleanup reservation exceeded")
         return {**report, "occupied_ms": elapsed, "session": token}
 
@@ -267,28 +291,30 @@ def _session_plan(device):
     return slots, {"kind": "D1A_ENGINEERING_SESSION_V1", "device": device,
                    "slots": slots, "registry_sha256": digest(slots), "pins": pins,
                    "launcher_sha256": host._sha(SCRIPT.read_bytes()),
-                   "cleanup_commit_margin_ms": 10_000, "science_executable": False}
+                   "cleanup_commit_margin_ms": MARGIN_MS, "science_executable": False}
 
 
-def _stop_and_check(root, unit, proc, device):
-    """Make every cleanup attempt even if the manager is unresponsive."""
+def _stop_and_check(root, unit, proc, device, limit_ns):
+    """Share a single wait budget and retain time for the terminal record."""
+    limit_ns = min(limit_ns, host._boottime_ns() + (MARGIN_MS - WRITE_RESERVE_MS) * 1_000_000)
     stopped = False
     try:
-        subprocess.run(["systemctl", "--user", "stop", unit], timeout=8, check=True,
+        subprocess.run(["systemctl", "--user", "stop", unit], timeout=_remaining(limit_ns, 3), check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         stopped = True
     except (OSError, subprocess.SubprocessError):
         pass
     if proc is not None:
         try:
-            proc.wait(timeout=8)
+            proc.wait(timeout=_remaining(limit_ns, 2))
         except (OSError, subprocess.SubprocessError):
             stopped = False
     try:
         obs, _ = journal._read(root, "observed")
-        empty, _, _ = host._wait_release(obs["group"], obs["identities"], time.monotonic() + 5)
-        free = device == "cpu" or not _gpu_pids()
-        return stopped and empty and free
+        empty, _, _ = host._wait_release(
+            obs["group"], obs["identities"], time.monotonic() + _remaining(limit_ns, 2))
+        free = device == "cpu" or not _gpu_pids(_remaining(limit_ns, 3))
+        return stopped and empty and free and host._boottime_ns() < limit_ns
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         return False
 
@@ -312,7 +338,7 @@ def _service(writer, device):
         proc = _launch(root, arm, unit, device)
         metrics = _observe(root, unit, arm, proc, origin, writer=writer, device=device)
     except BaseException:
-        released = _stop_and_check(root, unit, proc, device)
+        released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm))
         failure = io._write_new(root, "blocked", {"release_observed": released,
                                 "elapsed_ms": host._elapsed_ms(origin), "unit": unit})
         if writer.phase in ("RUNNING", "EXITED"):
