@@ -45,13 +45,22 @@ def prospective_population(historical_values: list[int]) -> dict:
     return report
 
 
-def base_at_ordinal(report: dict, ordinal: int) -> int:
-    """Deterministic rank mapping, not a random draw or execution registry."""
+def checked_population(report: dict) -> dict:
+    """Reconstruct once. Python equality alone conflates False, 0 and 0.0."""
     if type(report) is not dict:
         raise ValueError("expected prospective population")
     expected=prospective_population(report.get("historical_and_reserved_values"))
-    if report!=expected:
+    if report != expected or _digest(report) != _digest(expected):
         raise ValueError("population report mismatch")
+    return expected
+
+
+def base_at_ordinal(report: dict, ordinal: int) -> int:
+    """Deterministic rank mapping, not a random draw or execution registry."""
+    return _map_ordinal(checked_population(report), ordinal)
+
+
+def _map_ordinal(report, ordinal):
     if type(ordinal) is not int or not 0<=ordinal<report["population_count"]:
         raise ValueError("ordinal outside prospective population")
     excluded=report["excluded_base_values"]
