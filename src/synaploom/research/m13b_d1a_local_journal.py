@@ -396,3 +396,50 @@ def inspect_interruption(root, **plan):
         return {"status": "BLOCKED", "started": len(starts),
                 "not_started": len(slots) - len(starts), "retry_allowed": False,
                 "analysis_authorized": False, "science_executable": False}
+
+# One namespace for all generated registries under the designated custody root.
+# Do not derive the name from mutable configuration, time or the draw.
+_CLAIM = "generated-d1a-o0-v1"
+
+
+@contextmanager
+def generated_transaction(custody: Path, **plan):
+    """Claim once before any dispatch. Never reopen an interrupted writer."""
+    origin = _now()
+    slots, manifest = _plan(**deepcopy(plan))
+    _private(custody)
+    root = custody / _CLAIM
+    root.mkdir(mode=0o700)
+    io._sync_dir(custody)
+    commitment = io._write_new(root, "claim", {
+        "manifest_sha256": digest(manifest), "origin_ns": origin,
+        "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        "limit_ms": LIMIT_MS, "science_executable": False,
+    })
+    with _new_writer(root / "session", origin, slots, manifest) as writer:
+        yield writer
+        receipt = writer.close()
+        io._write_new(root, "receipt", {"claim_sha256": commitment, "receipt": receipt})
+
+
+def inspect_generated_transaction(custody: Path, **plan):
+    """Never infer unused budget or resource release after interrupted closure."""
+    _private(custody)
+    root = custody / _CLAIM
+    _private(root)
+    blocked = dict(status="BLOCKED", withheld_ms=LIMIT_MS, retry_allowed=False,
+                   science_executable=False, analysis_authorized=False)
+    try:
+        claim, commitment = _read(root, "claim")
+        _, manifest = _plan(**plan)
+        _require(claim["manifest_sha256"] == digest(manifest)
+                 and claim["limit_ms"] == LIMIT_MS and claim["science_executable"] is False)
+        envelope, _ = _read(root, "receipt")
+        _require(envelope["claim_sha256"] == commitment)
+        receipt = envelope["receipt"]
+        report = inspect_closed(root / "session", receipt, **plan)
+        if receipt["status"] == "COMPLETE":
+            return {**report, "withheld_ms": LIMIT_MS}
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return blocked

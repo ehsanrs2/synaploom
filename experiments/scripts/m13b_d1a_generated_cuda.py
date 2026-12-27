@@ -1,5 +1,6 @@
 """Isolated generated engineering services. Never dispatch science."""
 import argparse
+import importlib.util
 import os
 from pathlib import Path
 import signal
@@ -20,6 +21,11 @@ CASES = ("allocate", "stop", "crash", *ARMS)
 ROOT = Path.home() / ".local/state/synaploom/m13b-d1a/engineering"
 SCRIPT = Path(__file__).resolve()
 
+
+GUARD = SCRIPT.with_name("m13b_d1a_watchdog.py")
+_spec = importlib.util.spec_from_file_location("d1a_guard", GUARD)
+guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(guard)
 
 MARGIN_MS = 10_000
 WRITE_RESERVE_MS = 2_000
@@ -73,6 +79,8 @@ def _worker(root, case, child=False):
     import torch
     start, _ = io._read(root, "start")
     limit = _check_window(root, start, case)
+    if case in ARMS:
+        guard.admit(start)
     device = start.get("device", "cuda:0")
     visible = "" if device == "cpu" else "0"
     if (not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != visible
@@ -108,6 +116,7 @@ def _worker(root, case, child=False):
         # The parent must durably bind the live process before model execution.
         while not (root / "go").exists():
             time.sleep(_remaining(limit, .02))
+    guard.admit(start)
     _check_window(root, start, case)
     begin = host._boottime_ns()
     profile = {}
@@ -140,8 +149,9 @@ def _launch(root, case, unit, device="cuda:0"):
     args.extend("--setenv=" + value for value in (
         "CUDA_VISIBLE_DEVICES=" + ("0" if device == "cuda:0" else ""), "CUBLAS_WORKSPACE_CONFIG=:4096:8",
         "OMP_NUM_THREADS=4", "MKL_NUM_THREADS=4", "OPENBLAS_NUM_THREADS=1"))
-    return subprocess.Popen([*args, "--", sys.executable, "-I", str(SCRIPT),
-                             "--worker", case, root.name], stdin=subprocess.DEVNULL,
+    command = ([str(GUARD), str(root), case] if case in ARMS else
+               [str(SCRIPT), "--worker", case, root.name])
+    return subprocess.Popen([*args, "--", sys.executable, "-I", *command], stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -176,7 +186,7 @@ def _exit_matches(case, code, state):
     return code == 0
 
 
-def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
+def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, device="cuda:0"):
     expected = 2 if case in ("stop", "crash") else 1
     limit_ns = _worker_limit(origin, case)
     cleanup_ns = _cleanup_limit(origin, case)
@@ -187,6 +197,15 @@ def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
         if host._valid_cgroup_path(group) and group.endswith("/" + unit):
             members = Path("/sys/fs/cgroup", group.lstrip("/"), "cgroup.procs")
             pids = {int(x) for x in members.read_text().split()}
+            if case in ARMS:
+                if not (root / "ready").exists():
+                    time.sleep(.02)
+                    continue
+                guardian = int((root / "guard").read_text())
+                if guardian not in pids:
+                    time.sleep(.02)
+                    continue
+                pids.remove(guardian)
             if (len(pids) == expected and pids == _markers(root, expected)
                     and (not gpu or pids == _gpu_pids(_remaining(limit_ns, 3)))):
                 identities = [{"pid": p, "start_ticks": host._proc_start_ticks(p)}
@@ -197,7 +216,10 @@ def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
     else:
         raise RuntimeError("live service ownership unverified")
     ready_ms = host._elapsed_ms(origin)
-    observed = io._write_new(root, "observed", {"group": group, "identities": identities,
+    if journal._read(root, "start")[1] != reservation_hash:
+        raise ValueError("reservation changed before admission")
+    observed = io._write_new(root, "observed", {"reservation_sha256": reservation_hash,
+                                               "group": group, "identities": identities,
                                               "elapsed_ms": ready_ms})
     if writer is not None:
         writer.running(**identities[0])
@@ -274,12 +296,12 @@ def probe(case):
         io._sync_dir(ROOT)
         unit = "synaploom-generated-" + token + ".service"
         origin = host._boottime_ns()
-        io._write_new(root, "start", {"case": case, "unit": unit, "origin": origin,
+        reservation_hash = io._write_new(root, "start", {"case": case, "unit": unit, **guard.reservation(origin, TIMEOUT_MS.get(case, 25000)),
                                       "properties_sha256": digest(props)})
         proc = None
         try:
             proc = _launch(root, case, unit)
-            report = _observe(root, unit, case, proc, origin)
+            report = _observe(root, unit, case, proc, origin, reservation_hash=reservation_hash)
         except BaseException:
             released = _stop_and_check(root, unit, proc, "cuda:0", _cleanup_limit(origin, case))
             io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin),
@@ -303,6 +325,7 @@ def _session_plan(device):
     return slots, {"kind": "D1A_ENGINEERING_SESSION_V1", "device": device,
                    "slots": slots, "registry_sha256": digest(slots), "pins": pins,
                    "launcher_sha256": host._sha(SCRIPT.read_bytes()),
+                   "guard_sha256": host._sha(GUARD.read_bytes()),
                    "cleanup_commit_margin_ms": MARGIN_MS, "science_executable": False}
 
 
@@ -342,13 +365,13 @@ def _service(writer, device):
     slot = writer.start()
     arm = slot["arm"]
     origin = writer.origin + writer.start_ns
-    io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
-                                  "origin": origin, "journal_start": writer.head,
+    reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
+                                  **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
                                   "properties_sha256": digest(_properties(arm))})
     proc = None
     try:
         proc = _launch(root, arm, unit, device)
-        metrics = _observe(root, unit, arm, proc, origin, writer=writer, device=device)
+        metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
         released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm))
         failure = io._write_new(root, "blocked", {"release_observed": released,
@@ -375,10 +398,12 @@ def _check_session(root, writer, receipt, metrics):
         directory = ROOT / service["service"]
         release, release_hash = journal._read(directory, "release")
         observed, observed_hash = journal._read(directory, "observed")
-        start, _ = journal._read(directory, "start")
+        start, reservation_hash = journal._read(directory, "start")
         _, start_hash = journal._read(root, f"{i:03}.start")
         go, _ = journal._read(directory, "go")
-        if (go != {"observed_sha256": observed_hash} or start["journal_start"] != start_hash
+        if (observed["reservation_sha256"] != reservation_hash
+                or start["deadline"] != _worker_limit(start["origin"], slot["arm"])
+                or go != {"observed_sha256": observed_hash} or start["journal_start"] != start_hash
                 or start["properties_sha256"] != digest(_properties(slot["arm"]))
                 or start["device"] != writer.manifest["device"] or slot["arm"] != start["case"]
                 or start["unit"] != observed["group"].rsplit("/", 1)[-1]):

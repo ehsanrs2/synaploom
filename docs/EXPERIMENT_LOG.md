@@ -567,3 +567,13 @@ The revised [cleanup wait budget](research/m13b_external_baselines/D1A_RTX3060_E
 ## 2026-12-27 · Internal D3 acceptance and independent Phase B engineering
 
 Owner accepted the existing fixed-stake paired mean method with conditional power limitations. D4 remains on hold pending full live qualification. No draw. Synthetic B01/B02 centroid competition example changed one old prediction despite unchanged old prototypes. Grouped sample-routing SGD and checkpoint parity tested on CPU only. No scientific verdict.
+
+### 2026-12-27 · Generated engineering after #101
+
+Three live CPU guard fault cases passed. The detached sleeping child and service group cleared after owner death and deadline expiry. Backup RuntimeMaxSec was 12 s. No GPU allocation. [B01–B03 generated tests](research/B01_STREAM.md) yielded 41 passes and eight CUDA skips. Old-to-new confusion alone missed imposed within-task degradation. No H1a inference.
+
+Generated CPU pair 136c086554a3461491eeb217aa517a05 completed through verification in 170.104 s. The separate [CUDA interruption](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) observed release in about 162 ms after launcher loss. Charged 11 s. No scientific outcomes. With D1A_LIVE_CPU=1 the live guard, local outcomes and generated CUDA control test modules had 72 passes on CPU.
+
+Two opt-in generated fixed_sparse_mlp CUDA boundary tests passed using the d57486c guard. Allocation and optimizer post-hook release observations took 129.7 and 143.1 ms respectively. [Methods and charges](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). No study endpoints were observed.
+
+Review follow-up. Atomic marker publication passed a separate optimizer interruption test, 4.33 s wall, charged 5 s. CPU control and live guard tests passed 25 cases including a shifted reservation, with the opt-in GPU case skipped during CPU testing.

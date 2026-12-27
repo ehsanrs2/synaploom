@@ -151,3 +151,11 @@ Tests passed, skipped, failed / evidence locations / deviations:
 Effect, uncertainty, resource trade-off and disconfirming observation:
 Decision and reason / bounded claim / next ID or named blocker:
 ```
+
+### Generated guard checkpoint after #101
+
+- [x] A04 engineering only. Exercise missing owner at dispatch, owner loss after setsid and absolute expiration via D1A_LIVE_CPU=1 pytest tests/unit/test_d1a_live_guard.py on Linux with user systemd and writable cgroup.kill.
+- [ ] D4 HOLD. Bind durable study-wide admission and crash recovery, validate release under GPU faults and recheck final pins and margins. Keep science disabled.
+- [x] [Generated B01/B02 competition and B03 scheduled checkpoint tests](research/B01_STREAM.md). Adaptive recruitment and GPU equivalence remain open.
+- [x] Generated single-claim 720-slot fixture and live generated CUDA supervisor-loss observation. [Resource ledger](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Exact phase-specific fault coverage remains open.
+- [x] Generated RTX 3060 boundary hangs after allocation and first optimizer step with disposable owner loss. Both released. Production integration and final budget review remain open.
