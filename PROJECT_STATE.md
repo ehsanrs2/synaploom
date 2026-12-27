@@ -643,3 +643,7 @@ Review follow-up on the same branch. Bound the complete reservation hash into th
 ### 2026-12-27 · D4 dispatch binding after cbcd932
 
 [Acceptance matrix](docs/research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). D2 and D3 remain accepted internally. D4 HOLD. The user manager does not enforce exclusive physical GPU ownership in Default compute mode and the active display shares this device. No hard bound is established for kernel, driver and storage delays. Keep both ten-second reserves provisional. The new generated namespace is permanently consumed after a claim, including failures. Inspect control only with interruption_inventory and never delete or reopen a claim. A generated control receipt cannot authorize science. Engineering remains 1,576 / 7,200 s, scientific 0 / 108,000 s. No new GPU experiment, protected input, seed selection or protocol freeze. Next resolve the host requirement, revalidate final data, executable and registry pins and verify the sole study binding before any launch.
+
+### 2026-12-27 · B01 shared-parameter control
+
+[Generated CPU intervention](docs/research/B01_INTERFERENCE.md). With equal new loss change and equal old-to-new diversion, only the shared update reversed the old feature coefficient. Old-only retention separated interference from competition. Test the hypothesis of rising old-probe loss under overlapping updates on disjoint development probes before attributing forgetting to a routing mechanism. No scientific inference, GPU use, change to D1-A or change to the production router. D4 remains HOLD.
