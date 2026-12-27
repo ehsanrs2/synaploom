@@ -571,3 +571,5 @@ Owner accepted the existing fixed-stake paired mean method with conditional powe
 ### 2026-12-27 · Generated engineering after #101
 
 Three live CPU guard fault cases passed. The detached sleeping child and service group cleared after owner death and deadline expiry. Backup RuntimeMaxSec was 12 s. No GPU allocation. [B01–B03 generated tests](research/B01_STREAM.md) yielded 41 passes and eight CUDA skips. Old-to-new confusion alone missed imposed within-task degradation. No H1a inference.
+
+Generated CPU pair 136c086554a3461491eeb217aa517a05 completed through verification in 170.104 s. The separate [CUDA interruption](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) observed release in about 162 ms after launcher loss. Charged 11 s. No scientific outcomes. With D1A_LIVE_CPU=1 the live guard, local outcomes and generated CUDA control test modules had 72 passes on CPU.

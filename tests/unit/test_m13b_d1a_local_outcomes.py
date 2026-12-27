@@ -73,7 +73,7 @@ def test_worker_rejects_wrong_evidence(plan, key, bad):
 
 
 def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys, monkeypatch):
-    root = tmp_path / "session"
+    root = tmp_path / journal._CLAIM / "session"
     slots = plan["registry"]["slots"]
     progressive = worker(slots[0], plan["pins"], final_gain=10, late_gain=5)
     fixed = worker(slots[1], plan["pins"])
@@ -83,7 +83,7 @@ def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys, monkeypatch
     # Indices 3 and 4 are consecutive progressive slots in opposite pair orders.
     expected_payloads[3] = worker(slots[3], plan["pins"], final_gain=-10, late_gain=15)
     expected_payloads[4] = worker(slots[4], plan["pins"], final_gain=30, late_gain=-5)
-    with journal.generated_session(root, **plan) as writer:
+    with journal.generated_transaction(tmp_path, **plan) as writer:
         for i, expected in enumerate(slots):
             slot = writer.start()
             assert slot == expected
@@ -93,8 +93,12 @@ def test_all_slots_round_trip_and_corruption(tmp_path, plan, capsys, monkeypatch
             journal.release_generated(root, {}, **plan)
         with pytest.raises(ValueError):
             journal.analyze_generated(root, {}, **plan)
-        receipt = writer.close()
-    report = journal.inspect_closed(root, receipt, **plan)
+    envelope, _ = journal._read(root.parent, "receipt")
+    receipt = envelope["receipt"]
+    report = journal.inspect_generated_transaction(tmp_path, **plan)
+    assert report["withheld_ms"] == journal.LIMIT_MS
+    with pytest.raises(FileExistsError), journal.generated_transaction(tmp_path, **plan):
+        pytest.fail("duplicate dispatch")
     assert report["completed"] == 720 and report["not_started"] == 0
     for flag in ("retry_allowed", "analysis_authorized", "gpu_release_verified",
                  "external_custody_verified", "science_executable"):
@@ -439,3 +443,19 @@ def test_exit_before_deadline_uses_reserved_release_time(tmp_path, plan, monkeyp
     assert terminal["worker_end_ms"] == timeout
     assert terminal["release_ms"] == timeout + 2000
     assert journal.inspect_closed(root, receipt, **plan)["not_started"] == 719
+
+
+@pytest.mark.parametrize("damage", ["claim", "session", "receipt"])
+def test_one_shot_withholds_on_interruption(tmp_path, plan, damage):
+    with pytest.raises(InterruptedError), journal.generated_transaction(tmp_path, **plan) as writer:
+        writer.start()
+        raise InterruptedError()
+    root = tmp_path / journal._CLAIM
+    if damage != "session":
+        (root / damage).write_bytes(b"{")
+    audit = journal.inspect_generated_transaction(tmp_path, **plan)
+    assert audit["status"] == "BLOCKED" and audit["withheld_ms"] == journal.LIMIT_MS
+    assert not audit["retry_allowed"] and not audit["analysis_authorized"]
+    plan["cleanup_commit_margin_ms"] += 1
+    with pytest.raises(FileExistsError), journal.generated_transaction(tmp_path, **plan):
+        pytest.fail("changed configuration must not bypass the claim")

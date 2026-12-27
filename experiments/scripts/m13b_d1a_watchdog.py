@@ -47,7 +47,8 @@ def guard(root, case):
     owner = os.pidfd_open(record["owner"])
     kill = os.open("/sys/fs/cgroup" + group + "/cgroup.kill", os.O_WRONLY)
     admit(record)
-    with (root / "guard").open("x") as f:
+    fd = os.open(root / "guard", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(str(os.getpid()))
         f.flush()
         os.fsync(f.fileno())
