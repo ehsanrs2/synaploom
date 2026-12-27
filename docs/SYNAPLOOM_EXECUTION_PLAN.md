@@ -165,3 +165,5 @@ Decision and reason / bounded claim / next ID or named blocker:
 
 - [x] [Acceptance matrix and resource model](research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). Common claim, dispatch mapping, worker composition and interrupted inventory exercised with generated inputs.
 - [ ] D4 HOLD. Resolve physical lease and bounded release assumptions, then bind the final immutable production inputs to the reviewed runner and recheck affected gates only. No scientific draw, launch or retry.
+
+- [x] [B01 synthetic interference control](research/B01_INTERFERENCE.md). Retain disjoint old probes and a within-task diagnostic for future development. No D1-A input or outcome was used.
