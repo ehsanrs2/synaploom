@@ -108,7 +108,7 @@ def simulated(probe, tmp_path, monkeypatch):
     monkeypatch.setattr(probe.io, "_write_new", record)
     pid = 100
     read = Path.read_text
-    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: str(pid) if p.name == "cgroup.procs"
+    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: f"99 {pid}" if p.name == "cgroup.procs"
                         else read(p, *a, **k))
 
     class Service:
@@ -125,6 +125,7 @@ def simulated(probe, tmp_path, monkeypatch):
         nonlocal pid
         pid += 1
         assert events[-2:] == [f"{pid-101:03}.start", "start"]
+        (directory / "guard").write_text("99")
         record(directory, "ready", {"pid": pid})
         commitment = record(directory, "private", {"batch_evidence_chain_sha256": "b"*64,
                                                     "arm": arm, "private_marker": True})
@@ -277,6 +278,7 @@ def test_stale_worker_rejected_before_cuda(probe, tmp_path, monkeypatch, now):
 
 
 def test_late_go_blocks_training(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe.guard, "admit", lambda start: None)
     case = probe.ARMS[1]
     probe.io._write_new(tmp_path, "start", {"case": case, "origin": 10, "device": "cuda:0"})
     probe.io._write_new(tmp_path, "go", {})
@@ -288,3 +290,16 @@ def test_late_go_blocks_training(probe, tmp_path, monkeypatch):
     monkeypatch.setattr(probe, "_generated_payload", lambda *a, **k: pytest.fail("late training"))
     with pytest.raises(TimeoutError):
         probe._worker(tmp_path, case)
+
+
+@pytest.mark.parametrize("field", ["ticks", "boot", "deadline", "origin"])
+def test_guard_rejects_stale_identity_or_clock(probe, field, monkeypatch):
+    guard = probe.guard
+    monkeypatch.setattr(guard, "now", lambda: 10)
+    monkeypatch.setattr(guard, "ticks", lambda pid: 5)
+    monkeypatch.setattr(guard, "boot", lambda: "current")
+    record = guard.reservation(10, 2000)
+    guard.admit(record)
+    record[field] = 11 if field == "origin" else 10
+    with pytest.raises(RuntimeError, match="stale"):
+        guard.admit(record)
