@@ -45,14 +45,14 @@ def _identity(pid, start_ticks):
     return {"pid": pid, "start_ticks": start_ticks}
 
 
-def _reason(slots, records, margin, elapsed):
+def _reason(slots, records, margin, elapsed, close_reserve_ms=0):
     if elapsed > LIMIT_MS:
         return "BUDGET_EXHAUSTED"
     if records and records[-1]["state"] != "COMPLETE":
         return records[-1]["state"]
     if len(records) == len(slots):
         return "COMPLETE"
-    if elapsed + TIMEOUT_MS[slots[len(records)]["arm"]] + margin > LIMIT_MS:
+    if elapsed + TIMEOUT_MS[slots[len(records)]["arm"]] + margin + close_reserve_ms > LIMIT_MS:
         return "BUDGET_EXHAUSTED"
     return "INTERRUPTED"
 
@@ -202,7 +202,7 @@ class _Writer:
         self._enter("READY", "STOPPED")
         head = io._write_new(self.root, "close", {"prior": self.head, "started": self.index})
         elapsed = self._time()
-        status = _reason(self.slots, self.records, self.margin, elapsed)
+        status = _reason(self.slots, self.records, self.margin, elapsed, self.close_reserve_ms)
         return {"head": head, "close_ms": elapsed, "status": status,
                 "not_started": len(self.slots) - self.index,
                 "closure_sha256": _closure(self.manifest, self.records, elapsed, status)}
@@ -408,13 +408,11 @@ def inspect_interruption(root, **plan):
 _CLAIM = "generated-d1a-o0-v1"
 
 
-@contextmanager
-def generated_transaction(custody: Path, **plan):
-    """Claim once before any dispatch. Never reopen an interrupted writer."""
-    origin = _now()
-    slots, manifest = _plan(**deepcopy(plan))
+def _claim_once(custody, name, origin, manifest):
+    """Persist the consumed namespace before any service or worker can start."""
+    _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1"))
     _private(custody)
-    root = custody / _CLAIM
+    root = custody / name
     root.mkdir(mode=0o700)
     io._sync_dir(custody)
     commitment = io._write_new(root, "claim", {
@@ -422,11 +420,24 @@ def generated_transaction(custody: Path, **plan):
         "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
         "limit_ms": LIMIT_MS, "close_reserve_ms": GENERATED_CLOSE_MS, "science_executable": False,
     })
+    return root, commitment
+
+
+@contextmanager
+def generated_transaction(custody: Path, **plan):
+    """Claim once before any dispatch. Never reopen an interrupted writer."""
+    origin = _now()
+    slots, manifest = _plan(**deepcopy(plan))
+    root, commitment = _claim_once(custody, _CLAIM, origin, manifest)
     with _new_writer(root / "session", origin, slots, manifest) as writer:
         writer.close_reserve_ms = GENERATED_CLOSE_MS
         yield writer
         receipt = writer.close()
-        io._write_new(root, "receipt", {"claim_sha256": commitment, "receipt": receipt})
+        receipt_hash = io._write_new(root, "receipt", {"claim_sha256": commitment, "receipt": receipt})
+        elapsed = writer._time()
+        _require(elapsed <= LIMIT_MS)
+        io._write_new(root, "publication", {"receipt_sha256": receipt_hash, "elapsed_ms": elapsed})
+        _require(writer._time() <= LIMIT_MS)
 
 
 def inspect_generated_transaction(custody: Path, **plan):
@@ -442,11 +453,17 @@ def inspect_generated_transaction(custody: Path, **plan):
         _require(claim["manifest_sha256"] == digest(manifest)
                  and claim["close_reserve_ms"] == GENERATED_CLOSE_MS
                  and claim["limit_ms"] == LIMIT_MS and claim["science_executable"] is False)
-        envelope, _ = _read(root, "receipt")
+        envelope, receipt_hash = _read(root, "receipt")
+        publication, _ = _read(root, "publication")
+        _require(publication["receipt_sha256"] == receipt_hash
+                 and contract._int(publication["elapsed_ms"], envelope["receipt"]["close_ms"])
+                 and publication["elapsed_ms"] <= LIMIT_MS)
         _require(envelope["claim_sha256"] == commitment)
         receipt = envelope["receipt"]
-        report = inspect_closed(root / "session", receipt, **plan)
         if receipt["status"] == "COMPLETE":
+            report = inspect_closed(root / "session", receipt, **plan)
+            # Structural inventory only. Explicit release separately validates outcomes.
+            report["status"] = "CONTROL_CLOSED"
             return {**report, "withheld_ms": LIMIT_MS}
     except (OSError, ValueError, TypeError, KeyError):
         pass

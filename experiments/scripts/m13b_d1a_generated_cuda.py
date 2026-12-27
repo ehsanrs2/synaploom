@@ -2,6 +2,7 @@
 import argparse
 import importlib.util
 import os
+import pwd
 from pathlib import Path
 import signal
 import subprocess
@@ -18,7 +19,7 @@ from synaploom.research.m13b_d1a_runner_control_cpu import ARMS, TIMEOUT_MS, dig
 from synaploom.research.m13b_d1a_supervisor_contract import systemd_service_properties
 
 CASES = ("allocate", "stop", "crash", *ARMS)
-ROOT = Path.home() / ".local/state/synaploom/m13b-d1a/engineering"
+ROOT = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/synaploom/m13b-d1a/engineering"
 SCRIPT = Path(__file__).resolve()
 
 
@@ -75,6 +76,66 @@ def _check_window(root, start, case):
     return limit
 
 
+def _namespace(device):
+    return {"cpu": "guarded-cpu-v1", "cuda:0": "guarded-cuda-v1"}[device]
+
+
+def _device_uuid(device):
+    if device == "cpu":
+        return None
+    raw = subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=uuid",
+                                  "--format=csv,noheader"], text=True, timeout=3).strip()
+    if not raw.startswith("GPU-") or str(uuid.UUID(raw[4:])) != raw[4:]:
+        raise ValueError("unknown device identity")
+    return raw
+
+
+def _check_dispatch(root, start):
+    device = start["device"]
+    session = ROOT / _namespace(device)
+    claim, commitment = journal._read(session, "claim")
+    manifest, _ = journal._read(session / "journal", "manifest")
+    index = start["index"]
+    slot, head = journal._read(session / "journal", f"{index:03}.start")
+    dispatch, binding = journal._read(session, f"{index:03}.dispatch")
+    if (manifest["pins"]["source_inventory_sha256"] != path._digest(path.source_inventory())
+            or dispatch != {"service": root.name, "claim_sha256": commitment, "journal_start": head}
+            or binding != start["dispatch_sha256"] or start["journal_start"] != head
+            or claim["boot"] != start["boot"] or claim["manifest_sha256"] != digest(manifest)
+            or start["unit"] != "synaploom-generated-" + root.name + ".service"
+            or start["deadline"] != _worker_limit(start["origin"], start["case"])
+            or manifest["device"] != device or manifest["device_uuid"] != _device_uuid(device)
+            or manifest["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
+            or manifest["guard_sha256"] != host._sha(GUARD.read_bytes())
+            or digest(manifest["slots"]) != manifest["registry_sha256"]
+            or slot["slot"] != manifest["slots"][index] or slot["slot"]["arm"] != start["case"]
+            or slot["slot"]["seed"] != path.SEED
+            or start["properties_sha256"] != digest(_properties(start["case"]))):
+        raise ValueError("dispatch binding mismatch")
+
+
+def _check_go(root, start):
+    go, _ = io._read(root, "go")
+    observed, commitment = journal._read(root, "observed")
+    actual, reservation = journal._read(root, "start")
+    pid = os.getpid()
+    if (go != {"observed_sha256": commitment} or actual != start
+            or observed["reservation_sha256"] != reservation
+            or observed["invocation"] != os.environ["INVOCATION_ID"]
+            or observed["identities"] != [{"pid": pid, "start_ticks": guard.ticks(pid)}]
+            or observed["group"].rsplit("/", 1)[-1] != start["unit"]):
+        raise ValueError("invalid dispatch permission")
+    # Sync the directory ourselves even if publication raced its final sync.
+    io._sync_dir(root)
+
+
+def _publish_go(root, observed):
+    io._write_new(root, "pending-go", {"observed_sha256": observed})
+    os.link(root / "pending-go", root / "go")
+    (root / "pending-go").unlink()
+    io._sync_dir(root)
+
+
 def _worker(root, case, child=False):
     import torch
     start, _ = io._read(root, "start")
@@ -86,6 +147,10 @@ def _worker(root, case, child=False):
     if (not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != visible
             or case != start["case"] or device not in ("cpu", "cuda:0")):
         raise RuntimeError("isolated service required")
+    if "device" in start:
+        _check_dispatch(root, start)
+        guard.admit(start)
+        _check_window(root, start, case)
     if device == "cpu":
         if case not in ARMS or child:
             raise RuntimeError("invalid CPU service")
@@ -118,6 +183,11 @@ def _worker(root, case, child=False):
             time.sleep(_remaining(limit, .02))
     guard.admit(start)
     _check_window(root, start, case)
+    if "device" in start:
+        _check_go(root, start)
+        _check_dispatch(root, start)
+        guard.admit(start)
+        _check_window(root, start, case)
     begin = host._boottime_ns()
     profile = {}
     evidence = _generated_payload(case, device=device, profile=profile)
@@ -218,14 +288,18 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
     ready_ms = host._elapsed_ms(origin)
     if journal._read(root, "start")[1] != reservation_hash:
         raise ValueError("reservation changed before admission")
-    observed = io._write_new(root, "observed", {"reservation_sha256": reservation_hash,
+    invocation = state.get("InvocationID")
+    if not invocation or uuid.UUID(invocation).hex != invocation:
+        raise ValueError("unknown unit invocation")
+    observed = io._write_new(root, "observed", {"invocation": invocation,
+                                               "reservation_sha256": reservation_hash,
                                                "group": group, "identities": identities,
                                               "elapsed_ms": ready_ms})
     if writer is not None:
         writer.running(**identities[0])
         if host._boottime_ns() >= limit_ns:
             raise RuntimeError("late process admission")
-        io._write_new(root, "go", {"observed_sha256": observed})
+        _publish_go(root, observed)
     if case == "stop":
         subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=5)
     # Recheck BOOTTIME during waits, including after workstation suspend.
@@ -247,6 +321,8 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
         raise RuntimeError("release unverified")
     while gpu and _gpu_pids(_remaining(release_limit, 3)):
         time.sleep(_remaining(release_limit, .1))
+    if writer is not None and _device_uuid(device) != writer.manifest["device_uuid"]:
+        raise RuntimeError("device changed during service")
     if host._boottime_ns() >= release_limit:
         raise TimeoutError("late release observation")
     terminal = host._show("systemctl", unit) if case in ("stop", "crash") else {}
@@ -323,7 +399,7 @@ def _session_plan(device):
     _, manifest, _ = path._stream(full_width=True)
     pins = _generated_pins(path.source_inventory(), manifest)
     return slots, {"kind": "D1A_ENGINEERING_SESSION_V1", "device": device,
-                   "slots": slots, "registry_sha256": digest(slots), "pins": pins,
+                   "slots": slots, "registry_sha256": digest(slots), "device_uuid": _device_uuid(device), "pins": pins,
                    "launcher_sha256": host._sha(SCRIPT.read_bytes()),
                    "guard_sha256": host._sha(GUARD.read_bytes()),
                    "close_reserve_ms": journal.GENERATED_CLOSE_MS,
@@ -366,11 +442,19 @@ def _service(writer, device):
     slot = writer.start()
     arm = slot["arm"]
     origin = writer.origin + writer.start_ns
+    binding = {"service": token, "claim_sha256": writer.claim, "journal_start": writer.head}
+    dispatch = io._write_new(writer.root.parent, f"{writer.index:03}.dispatch", binding)
     reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
+                                  "dispatch_sha256": dispatch, "index": writer.index,
                                   **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
                                   "properties_sha256": digest(_properties(arm))})
     proc = None
     try:
+        start, saved = journal._read(root, "start")
+        if saved != reservation_hash:
+            raise ValueError("reservation drift")
+        _check_dispatch(root, start)
+        guard.admit(start)
         proc = _launch(root, arm, unit, device)
         metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
@@ -393,6 +477,10 @@ def _check_session(root, writer, receipt, metrics):
     if (digest(saved) != digest(receipt) or digest(records) != digest(writer.records)
             or len(private_files) != len(writer.slots)):
         raise ValueError("invalid engineering closure")
+    claim, commitment = journal._read(root.parent, "claim")
+    if (commitment != writer.claim or claim["manifest_sha256"] != digest(writer.manifest)
+            or claim["origin_ns"] != writer.origin or claim["boot"] != guard.boot()):
+        raise ValueError("invalid session claim")
     batch = None
     prior = {}
     for i, ((name, running, slot, expected), service) in enumerate(zip(private_files, metrics, strict=True)):
@@ -402,7 +490,12 @@ def _check_session(root, writer, receipt, metrics):
         start, reservation_hash = journal._read(directory, "start")
         _, start_hash = journal._read(root, f"{i:03}.start")
         go, _ = journal._read(directory, "go")
-        if (observed["reservation_sha256"] != reservation_hash
+        mapping, dispatch = journal._read(root.parent, f"{i:03}.dispatch")
+        if (start["index"] != i or mapping != {"service": directory.name, "claim_sha256": commitment,
+                        "journal_start": start_hash}
+                or start["dispatch_sha256"] != dispatch or start["boot"] != claim["boot"]
+                or start["unit"] != "synaploom-generated-" + directory.name + ".service"
+                or observed["reservation_sha256"] != reservation_hash
                 or start["deadline"] != _worker_limit(start["origin"], slot["arm"])
                 or go != {"observed_sha256": observed_hash} or start["journal_start"] != start_hash
                 or start["properties_sha256"] != digest(_properties(slot["arm"]))
@@ -413,14 +506,15 @@ def _check_session(root, writer, receipt, metrics):
         if (link["observation_sha256"] != release_hash or release["observed_sha256"] != observed_hash
                 or observed["identities"] != [link["process"]] or release["exit"] != 0):
             raise ValueError("invalid process release")
-        private, commitment = journal._read(root, name)
-        if commitment != expected or private["slot"] != slot or private["prior"] != running:
+        private, private_hash = journal._read(root, name)
+        if private_hash != expected or private["slot"] != slot or private["prior"] != running:
             raise ValueError("invalid private evidence")
         payload = private["payload"]
-        batch = batch or payload["batch_evidence_chain_sha256"]
+        if i % 2 == 0:
+            batch = payload["batch_evidence_chain_sha256"]
         fingerprint = digest(payload)
         if (batch != payload["batch_evidence_chain_sha256"]
-                or prior.setdefault(slot["arm"], fingerprint) != fingerprint):
+                or prior.setdefault((slot["seed"], slot["arm"]), fingerprint) != fingerprint):
             raise ValueError("generated repeat or exposure mismatch")
 
 
@@ -431,16 +525,21 @@ def _session(device):
     journal._private(ROOT)
     with io._lock(ROOT):
         origin = host._boottime_ns()
-        token = uuid.uuid4().hex
-        root = ROOT / token
-        root.mkdir(mode=0o700)
-        io._sync_dir(ROOT)
         slots, manifest = _session_plan(device)
+        token = _namespace(device)
+        root, commitment = journal._claim_once(ROOT, token, origin, manifest)
         metrics = []
         with journal._new_writer(root / "journal", origin, slots, manifest) as writer:
+            writer.claim = commitment
             writer.close_reserve_ms = manifest["close_reserve_ms"]
             try:
                 for slot in slots:
+                    if (journal._read(root, "claim")[1] != commitment
+                            or digest(writer.manifest) != digest(journal._read(writer.root, "manifest")[0])
+                            or slots != manifest["slots"] or digest(slots) != manifest["registry_sha256"]
+                            or host._sha(SCRIPT.read_bytes()) != manifest["launcher_sha256"]
+                            or host._sha(GUARD.read_bytes()) != manifest["guard_sha256"]):
+                        raise ValueError("admission drift")
                     metrics.append(_service(writer, device))
                 receipt = writer.close()
                 io._write_new(root, "receipt", receipt)
@@ -452,8 +551,51 @@ def _session(device):
                 raise
         report = {"session": token, "device": device, "services": metrics,
                   "closure_ms": receipt["close_ms"], "science_executable": False}
-        io._write_new(root, "verified", report)
-        return {**report, "occupied_ms": host._elapsed_ms(origin)}
+        if host._elapsed_ms(origin) > journal.LIMIT_MS:
+            raise TimeoutError("late closure")
+        verified = io._write_new(root, "verified", report)
+        elapsed = host._elapsed_ms(origin)
+        if elapsed > journal.LIMIT_MS:
+            raise TimeoutError("late verification")
+        io._write_new(root, "accounted", {"verified_sha256": verified, "claim_sha256": commitment,
+                                         "through_verification_ms": elapsed})
+        occupied = host._elapsed_ms(origin)
+        if occupied > journal.LIMIT_MS:
+            raise TimeoutError("late accounting")
+        return {**report, "occupied_ms": occupied}
+
+
+def interruption_inventory(device):
+    """Read only control records. Never reopen a consumed namespace or infer release."""
+    root = ROOT / _namespace(device)
+    journal._private(ROOT)
+    with io._lock(ROOT, create=False):
+        journal._private(root)
+        blocked = dict(status="BLOCKED", retry_allowed=False, release_verified=False,
+                       withheld_ms=journal.LIMIT_MS, science_executable=False)
+        try:
+            claim, commitment = journal._read(root, "claim")
+            directory = root / "journal"
+            journal._private(directory)
+            manifest, _ = journal._read(directory, "manifest")
+            slots = manifest["slots"]
+            if (claim["manifest_sha256"] != digest(manifest) or manifest["device"] != device
+                    or digest(slots) != manifest["registry_sha256"]):
+                return blocked
+            starts = sorted(directory.glob("*.start"))
+            if len(starts) > len(slots):
+                return blocked
+            for i, file in enumerate(starts):
+                record, head = journal._read(directory, file.name)
+                if file.name != f"{i:03}.start" or record["slot"] != slots[i]:
+                    return blocked
+                if (root / f"{i:03}.dispatch").exists():
+                    link, _ = journal._read(root, f"{i:03}.dispatch")
+                    if link["claim_sha256"] != commitment or link["journal_start"] != head:
+                        return blocked
+            return dict(blocked, started=len(starts), not_started=len(slots)-len(starts))
+        except (OSError, KeyError, TypeError, ValueError):
+            return blocked
 
 
 def session(device):
