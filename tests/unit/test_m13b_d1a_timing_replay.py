@@ -21,7 +21,9 @@ def test_all_times_and_closure_charged():
     assert scenario() == dict(status="REPLAY_FITS", occupied_ms=expected, attempts=720,
                               not_started=0, science_executable=False)
     assert scenario(stress_percent=125)["occupied_ms"] == 720 * 1375 + 300
-    assert scenario(close_ms=timing.LIMIT_MS - expected + 201)["status"] == "BUDGET_EXHAUSTED"
+    blocked = scenario(close_ms=timing.LIMIT_MS - expected + 201)
+    assert blocked["status"] == "RESERVATION_BLOCK" and blocked["occupied_ms"] <= timing.LIMIT_MS
+    assert scenario(close_ms=timing.LIMIT_MS)["status"] == "BUDGET_EXHAUSTED"
 
 
 @pytest.mark.parametrize("index,limit", [(718, 120000), (719, 300000)])
@@ -34,6 +36,8 @@ def test_last_two_timeouts_stop_and_charge_cleanup(index, limit):
     if index == 719:
         # Last progressive slot is the most restrictive reservation in this trace.
         assert scenario(setup_ms=start, timeout_at=index, close_ms=0)["occupied_ms"] == timing.LIMIT_MS
+        assert scenario(setup_ms=start - 200, timeout_at=index)["occupied_ms"] == timing.LIMIT_MS
+        assert scenario(setup_ms=start - 199, timeout_at=index)["status"] == "RESERVATION_BLOCK"
         assert scenario(setup_ms=start + 1)["status"] == "RESERVATION_BLOCK"
         assert scenario(setup_ms=start + 1)["not_started"] == 1
 
@@ -79,7 +83,11 @@ def test_integrated_measurements_do_not_establish_uniform_feasibility():
     assert pair == {p: (119184, 119672), f: (56085, 56604)}
     base, _, stress, edge, fixed, progressive = timing.stress_table(pair)
     assert base["occupied_ms"] == 63_479_360 and stress["occupied_ms"] == 95_209_400
-    assert edge["status"] == "REPLAY_FITS" and timing.LIMIT_MS - edge["occupied_ms"] == 98_440
+    # Earlier replay charged closure only after the final admission. The
+    # last worker plus cleanup fits here, but leaves <10 s for closure.
+    assert edge["status"] == "RESERVATION_BLOCK" and edge["attempts"] == 719
+    assert edge["occupied_ms"] == 107_698_117
+    assert edge["occupied_ms"] - 10000 + 310000 <= timing.LIMIT_MS < edge["occupied_ms"] + 310000
     assert fixed["status"] == progressive["status"] == "TIMEOUT"
     earlier = timing.stress_table({p: (124508, 124996), f: (57459, 57978)})[3]
     assert earlier["status"] == "RESERVATION_BLOCK" and earlier["not_started"] == 26
@@ -114,9 +122,24 @@ def test_multi_session_limits_include_first_fixed_after_idle():
         used = 10000
         for index, (arm, (end, through)) in enumerate(zip((p, f, f, p) * 180, traces)):
             reservation = 310000 if arm == p else 130000
-            if used + reservation > 108000000:
+            if used + reservation + 10000 > 108000000:
                 assert index == expected
                 break
             used += ceil(Fraction(end * pct, 100)) + ceil(Fraction((through - end) * pct, 100))
         assert result["attempts"] == expected
         assert result["occupied_ms"] == used + 10000
+
+
+def test_guarded_trace_and_historical_envelope():
+    p, f = timing.ARMS
+    observed = [(p, 120063, 120095), (f, 56261, 56291),
+                (f, 56655, 56689), (p, 120065, 120094)]
+    bounds = timing.integrated_envelope(observed, occupied_ms=353461)
+    assert bounds == {p: (120065, 120394), f: (56655, 56986)}
+    historical = {p: (124508, 125004), f: (58848, 59367)}
+    for arm in timing.ARMS:
+        end, total = bounds[arm]
+        old_end, old_total = historical[arm]
+        assert end <= old_end and total - end <= old_total - old_end
+    rows = timing.stress_table(historical)
+    assert [r["attempts"] for r in rows] == [720, 720, 720, 688, 719, 720]

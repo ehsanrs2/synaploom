@@ -14,6 +14,10 @@ from synaploom.research.m13b_d1a_local_outcomes import KIND, validate_payload, v
 from synaploom.research.m13b_d1a_runner_control_cpu import LIMIT_MS, TIMEOUT_MS, digest
 
 
+# Provisional engineering reserve, separate from per-service cleanup.
+GENERATED_CLOSE_MS = 10_000
+
+
 def _require(condition):
     if not condition:
         raise ValueError("local session blocked")
@@ -91,6 +95,7 @@ class _Writer:
     def __init__(self, root, origin, slots, manifest):
         self.root, self.origin, self.slots = root, origin, slots
         self.manifest = manifest
+        self.close_reserve_ms = 0
         self.margin = manifest["cleanup_commit_margin_ms"]
         self.last = self.index = 0
         self.records = []
@@ -119,7 +124,8 @@ class _Writer:
         self.start_ms = self._time()
         self.start_ns = self.last
         self.timeout_ns = TIMEOUT_MS[slot["arm"]] * 1_000_000
-        if self.start_ms + TIMEOUT_MS[slot["arm"]] + self.margin > LIMIT_MS:
+        if (self.start_ms + TIMEOUT_MS[slot["arm"]] + self.margin
+                + self.close_reserve_ms > LIMIT_MS):
             self.phase = "STOPPED"
             raise ValueError("insufficient remaining occupied budget")
         self.deadlines = contract.slot_deadlines(
@@ -414,9 +420,10 @@ def generated_transaction(custody: Path, **plan):
     commitment = io._write_new(root, "claim", {
         "manifest_sha256": digest(manifest), "origin_ns": origin,
         "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
-        "limit_ms": LIMIT_MS, "science_executable": False,
+        "limit_ms": LIMIT_MS, "close_reserve_ms": GENERATED_CLOSE_MS, "science_executable": False,
     })
     with _new_writer(root / "session", origin, slots, manifest) as writer:
+        writer.close_reserve_ms = GENERATED_CLOSE_MS
         yield writer
         receipt = writer.close()
         io._write_new(root, "receipt", {"claim_sha256": commitment, "receipt": receipt})
@@ -433,6 +440,7 @@ def inspect_generated_transaction(custody: Path, **plan):
         claim, commitment = _read(root, "claim")
         _, manifest = _plan(**plan)
         _require(claim["manifest_sha256"] == digest(manifest)
+                 and claim["close_reserve_ms"] == GENERATED_CLOSE_MS
                  and claim["limit_ms"] == LIMIT_MS and claim["science_executable"] is False)
         envelope, _ = _read(root, "receipt")
         _require(envelope["claim_sha256"] == commitment)
