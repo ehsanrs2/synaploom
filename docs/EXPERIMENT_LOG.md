@@ -553,3 +553,7 @@ With `SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1`, the supervisor contract and sy
 ## 2026-12-26 · A03 integrated generated service session
 
 [Complete generated timing and stress evidence](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#integrated-generated-journal-session--2026-12-26) at `27f26d7`. Four full-width GPU services on engineering seed 13, progressive then fixed then fixed then progressive. All four passed process release and durable control replay. Repeats and exposure checks matched after closure. The total including verification was 348.580 s. Slowdown sensitivity depends on the selected time envelope. No scientific inference or change to historical results. Cumulative engineering charge 771 seconds.
+
+## 2026-12-27 · D2/D3 internal checks and A03c cost breakdown
+
+[Generated profile](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#generated-component-profile--2026-12-26) completed on 2026-12-26. Fixed post-step observer accounted for about 29% of generated core time. Cumulative engineering usage 1,120 seconds. [Static companion diagnostic and approved-size null cases](research/m13b_external_baselines/D1A_INTERNAL_METHOD_EVIDENCE_V1.md) are pre-outcome checks. Corrected weight-ID lookup after a failed test. The 13-node initialized diagnostic changed predictions in 10 of 24 same-size contrasts at each size. This is neither a trained progressive model nor evidence for H1a. No protected outcome or scientific draw.

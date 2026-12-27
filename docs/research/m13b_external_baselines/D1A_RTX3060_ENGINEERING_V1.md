@@ -118,3 +118,20 @@ print(stress_table({p: (124508, 124996), f: (57459, 57978)}))
 At 1.50 with a forced timeout on fixed slot 718 or progressive slot 719 the integrated replay stops at 26.4097 or 26.4833 hours respectively. Neither permits inference. At 1.70 the integrated trace has only 98.44 s remaining. The slower historical exits reverse that feasibility decision. The second column of scenarios is a sensitivity calculation combining measurements from different builds. It is not a measured session. For 1.71 use `replay` with `stress_percent=171` and the same setup, margin and closure.
 
 **D4 remains open.** Two repeated pairs from one warm session cannot establish a 720-service failure rate, reboot-cold behavior or a worst-case latency bound. The core measurement does not isolate individual training, evaluation and checking costs. No original data were used. Full registry custody, final executable and runtime identity, qualified margins, formal reviews and explicit scientific authorization remain necessary.
+
+## Generated component profile · 2026-12-26
+
+[Profiled executable](https://github.com/ehsanrs2/synaploom/commit/16ea867c1de586d842c9ab6ff05c1f6ea5aaffc3), launcher SHA-256 `742ea6280c946fa6ebb598cef548ab010c453b3562715cfac01e81369a721d25`, package inventory digest `26c565d023f24a08ac6474764417b6a71db6efceaa08470a2099295bbdf96a0f`. Same integrated generated session command and schedule as above. This second session measures the cost of the observer itself and final SGD momentum storage. No training policy, precision or mask guard changed.
+
+| Arm | Train window | Eval window | Batch checks | Post-step checks | Count checks | Other core | Total core | Exit | Through commit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Progressive | 64.8609 | 0.9693 | 2.0768 | 0.0095 | 0.0051 | 46.3255 | 114.247 | 117.172 | 117.280 |
+| Fixed | 27.4716 | 0.7587 | 2.0169 | 15.6013 | 0.0049 | 7.3645 | 53.218 | 56.144 | 56.227 |
+| Fixed | 27.3323 | 0.7462 | 2.0263 | 15.5160 | 0.0049 | 7.2262 | 52.852 | 55.548 | 55.636 |
+| Progressive | 64.8664 | 0.9597 | 2.0514 | 0.0089 | 0.0052 | 46.8744 | 114.766 | 117.431 | 117.508 |
+
+Seconds of host wall time. Train runs from the validated batch until entry to the optimizer witness and includes the fixed mask guard. Eval runs between evaluation batch callbacks through entry to the exact count observer. The checks are separately timed callbacks. Other core is the residual including setup, work after optimizer callbacks, diagnostics, inter-batch and final checks. It is substantial, particularly on the progressive arm. Asynchronous operations can shift apparent costs between windows. These intervals cannot identify kernel time or net speedups from removing checks.
+
+The extra post-step witness accounted for 29.32–29.36% of fixed core time and includes checks of mask identity, disabled weights and momentum. Keep these checks. Measured final momentum storage was 3,829,136 bytes for progressive and 4,688,904 for fixed in both runs, consistent with the [D2 ledger](D1A_D2_INTERNAL_RESOURCE_REVIEW_V1.md). Peak allocated and reserved bytes matched the previous table. GPU samples reached 62 °C and 889 MiB. Process release, durable replay and within-session repeat equality passed. Independent control-file inspection reproduced the launcher and inventory hashes and verified exit, release and terminal ordering. No comparison of private counts across builds.
+
+Close took the occupied clock to 346.990 s and report verification to 347.013 s. The command took 348.32 s. Charge 349 s, bringing cumulative engineering usage to **1,120 / 7,200 s** with 6,080 s left. Keep the earlier timing sensitivity including slower observations. No scientific budget consumed. The fixed service exit of 56.144 s exceeds the previous integrated maximum of 56.085 s by 59 ms, so the earlier integrated table alone is not an envelope of all builds.
