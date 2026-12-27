@@ -1,6 +1,6 @@
 # D1-A · Internal D2 and D3 decision evidence V1
 
-2026-12-27 · [Owner governance](OWNER_AI_ADVISORY_REVIEW_POLICY_V1.md) · Internal AI technical review. **Recommend retaining both methods within the restrictions below. Owner acceptance pending.** No external validation, protocol freeze, scientific draw, outcome or authorization.
+2026-12-27 · [Owner governance](OWNER_AI_ADVISORY_REVIEW_POLICY_V1.md) · Internal AI technical review. **D2 accepted for internal research within the restrictions below. D3 undecided.** No external validation, protocol freeze, scientific draw, outcome or authorization.
 
 ## D2 · Limit inference to this architecture comparison and grouping
 
@@ -48,3 +48,7 @@ uv run --no-sync pytest -ra --tb=short tests/unit/test_m13b_d1a_{companions,d2_r
 ```
 
 242 passed in 52.66 s. Read-only owner-local copies retained. The test log SHA-256 is `e418386dc6161f0588630daca079507e8ad846363dee4c0a9ee0981b6fef956c`. Aggregate JSON SHA-256 is `e0f1a0b7fe31f2311613fc1e73e80189c970de119cb2c18f330b7c27e00f312f`. Git tree binds the test sources. Owner acceptance of a comparison or method leaves the operational gates open. D4 must still address the slower trace scenario, cold conditions, margins, final runner, host pins and review of the 30 h ceiling. No sampling or science until separately authorized.
+
+## Owner disposition · 2026-12-27
+
+The owner reviewed [the decision packet at 05739c9](https://github.com/ehsanrs2/synaploom/blob/05739c9848c84fc5984ae0ecd0b9b649c74bb860/docs/research/m13b_external_baselines/D1A_INTERNAL_METHOD_EVIDENCE_V1.md) and accepted the D2 architecture comparison for internal research only, conditional on O0, exact grouping, unequal time and memory disclosure, and no causal recruitment claim. The owner left D3 undecided. Retain the approved numeric design as a candidate. No D4, freeze, draw or study authorization follows.

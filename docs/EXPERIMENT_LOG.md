@@ -557,3 +557,9 @@ With `SYNAPLOOM_RUN_SYSTEMD_CPU_QUALIFICATION=1`, the supervisor contract and sy
 ## 2026-12-27 · D2/D3 internal checks and A03c cost breakdown
 
 [Generated profile](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#generated-component-profile--2026-12-26) completed on 2026-12-26. Fixed post-step observer accounted for about 29% of generated core time. Cumulative engineering usage 1,120 seconds. [Static companion diagnostic and approved-size null cases](research/m13b_external_baselines/D1A_INTERNAL_METHOD_EVIDENCE_V1.md) are pre-outcome checks. Corrected weight-ID lookup after a failed test. The 13-node initialized diagnostic changed predictions in 10 of 24 same-size contrasts at each size. This is neither a trained progressive model nor evidence for H1a. No protected outcome or scientific draw.
+
+## 2026-12-27 · D4 fixed service first after a gap in project use
+
+[Isolated engineering observation and multi-session stress calculation](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#d4-resource-decision-evidence--2026-12-27). Fixed service exit at 58.848 s was the slowest observed for this arm. The host was already booted. Cumulative engineering usage 1,181 seconds. No evidence of scientific benefit or unconditional budget feasibility.
+
+The revised [cleanup wait budget](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md#cleanup-wait-correction-and-fault-observations) passed isolated two-process stop and crash observations on `1812645`. Both released. Engineering total 1,195 seconds. D2 internally accepted with grouping and architecture restrictions. D3 remains undecided. No scientific verdict.
