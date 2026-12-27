@@ -264,3 +264,27 @@ def test_cleanup_waits_share_boottime_cutoff(probe, monkeypatch, tmp_path):
     assert waits == [3, 2, 2, 1] and now == limit
     assert not probe._stop_and_check(tmp_path, "test", proc, "cuda:0", limit)
     assert waits == [3, 2, 2, 1]
+
+
+@pytest.mark.parametrize("now", [9, 120_000_000_010])
+def test_stale_worker_rejected_before_cuda(probe, tmp_path, monkeypatch, now):
+    case = probe.ARMS[1]
+    probe.io._write_new(tmp_path, "start", {"case": case, "origin": 10})
+    monkeypatch.setattr(probe.host, "_boottime_ns", lambda: now)
+    monkeypatch.setattr(probe, "_allocate", lambda: pytest.fail("late allocation"))
+    with pytest.raises(TimeoutError):
+        probe._worker(tmp_path, case)
+
+
+def test_late_go_blocks_training(probe, tmp_path, monkeypatch):
+    case = probe.ARMS[1]
+    probe.io._write_new(tmp_path, "start", {"case": case, "origin": 10, "device": "cuda:0"})
+    probe.io._write_new(tmp_path, "go", {})
+    ticks = iter([10, 120_000_000_010])
+    monkeypatch.setattr(probe.host, "_boottime_ns", lambda: next(ticks))
+    monkeypatch.setenv("INVOCATION_ID", "generated")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setattr(probe, "_allocate", lambda: None)
+    monkeypatch.setattr(probe, "_generated_payload", lambda *a, **k: pytest.fail("late training"))
+    with pytest.raises(TimeoutError):
+        probe._worker(tmp_path, case)
