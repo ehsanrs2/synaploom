@@ -54,3 +54,15 @@ def test_one_total_loss_overrides_359_maximal_gains():
     assert result["exact_e_value"] == "0"
     assert result["marginal_lower_95_grid_floor_millionths"] == -1_000_000
     assert not result["reject_positive_null"]
+
+
+@pytest.mark.parametrize("count,total", [(84, 10000), (335, 40000)])
+def test_exact_null_size_on_approved_grid_with_rare_total_loss(count, total):
+    # Under this iid null any low draw kills the product. If low draws
+    # instead time out, all completed registries reject. Never retry.
+    high, low = Fraction(count, total), Fraction(-1)
+    p = 1 / (1 + high)
+    assert p * high + (1 - p) * low == 0
+    assert fixed_stake([high] * 360)["reject_positive_null"]
+    assert not fixed_stake([high] * 359 + [low])["reject_positive_null"]
+    assert Fraction(49, 1000) < p**360 <= Fraction(1, 20)

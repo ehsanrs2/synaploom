@@ -2,7 +2,7 @@
 
 **Revision 1 · 2026-12-25** | [فارسی](ROADMAP_FA.md) · [Milestones](ROADMAP.md) · [Evidence review](research/STRUCTURAL_LEARNING_REVIEW.md) · [Experiment designs](research/EXPERIMENT_DESIGN_GUIDE.md) · [Project state](../PROJECT_STATE.md)
 
-**Integrate the generated A03 worker and maintain A02 pins.** M1.3b D1-A is in preparation. The owner approved the numerical design and trusted local custody model. Public dispatch is disabled. **SCIENCE_GPU_NO_GO**. This plan authorizes no execution, scientific draw, protected evaluation, engineering GPU use, method change or earlier adoption of replay. The D1-A decisions below remain authoritative. All later studies, estimates and thresholds are proposals for prospective review.
+**Review A03 qualification and internal A04 method decisions.** M1.3b D1-A is in preparation. The owner approved the numerical design and trusted local custody model. Public dispatch is disabled. **SCIENCE_GPU_NO_GO**. This plan authorizes no execution, scientific draw, protected evaluation, engineering GPU use, method change or earlier adoption of replay. The D1-A decisions below remain authoritative. All later studies, estimates and thresholds are proposals for prospective review.
 
 **Completion has two levels.** Close the core research question with a reproducible positive, negative or unresolved result and a documented decision at C04. Proceed to a full multimodal research release at D04 only if the single-modality evidence earns that work. A justified stop produces a scoped report and working research package. Optional M6 work and operational deployment have separate acceptance tests.
 
@@ -52,7 +52,7 @@ uv run --locked pytest -q \
 
 ### A04 Formal decision before any science
 
-Internal preparation only — [D2 resources](research/m13b_external_baselines/D1A_D2_INTERNAL_RESOURCE_REVIEW_V1.md) and [D3 arithmetic](research/m13b_external_baselines/D1A_D3_INTERNAL_ARITHMETIC_REVIEW_V1.md). Formal decisions remain open.
+Internal preparation only — [D2 resources](research/m13b_external_baselines/D1A_D2_INTERNAL_RESOURCE_REVIEW_V1.md) and [D3 arithmetic](research/m13b_external_baselines/D1A_D3_INTERNAL_ARITHMETIC_REVIEW_V1.md). [Candidate internal decision evidence](research/m13b_external_baselines/D1A_INTERNAL_METHOD_EVIDENCE_V1.md) includes actual generated profiling, companion interventions and null checks at n=360. Formal decisions remain open.
 
 - [ ] **D2 — Methods reviewer.** Confirm the [fixed residual MLP](../src/synaploom/research/fixed_sparse_baseline.py) is adequate for an allocated-capacity contrast (1,172,226 vs 1,172,196 elements). Report enabled weights, mask storage, ideal MACs, dense masked kernels, optimizer work, elapsed time and peak memory separately. This implementation provides no RigL or NISPA ranking. Verify identical exposure, evaluation grouping and all count checks.
 - [ ] **D3 — Statistical reviewer.** Review fixed O0, mask, sampling with replacement and paired seed-to-result assumptions, missingness, exact count conversion, both-needed test, power risk and reporting. Independently reproduce boundary and extreme examples below. Resolve any material objection before a draw. A change requires a new prospective design and owner approval.
