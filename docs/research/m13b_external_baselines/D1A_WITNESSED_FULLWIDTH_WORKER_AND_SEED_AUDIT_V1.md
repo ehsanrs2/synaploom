@@ -50,3 +50,9 @@ uv run --locked python experiments/scripts/m13b_d1a_history.py --seed-only-json 
 ```
 
 The command checks the tracked candidate digest, count and exclusion ranges before computing the union. The example reproduces 411 excluded bases and 4,293,866,885 candidates. A zero change in count can still change the record digest if new historical values fall outside the exclusion window. Compare both. The summary omits source text and raw IDs. Review the declaration separately before updating any proposed inventory. Even a declared complete history leaves the freeze, sampling and execution gates closed.
+
+## 5. Deterministic ordinal rehearsal · 2026-12-27
+
+The [supervisor contract](../../../src/synaploom/research/m13b_d1a_supervisor_contract.py) now maps an ordered list of exactly 360 supplied integer ranks through `registry_from_ordinals`. It reconstructs the population, checks the detached population digest and uses the existing rank function. Equality includes canonical bytes to reject numeric type drift. The 720 slots preserve draw indices, repeated values and 180 pairs in each execution order. Reversing rank order changes the detached registry digest for the boundary fixture.
+
+The [tests](../../../tests/unit/test_m13b_d1a_seed_inventory.py) cycle through deterministic endpoints of every admissible interval. This is a mapping test. No entropy source, draw log or scientific registry was created. For a future separately approved transaction, freeze the executable, exclusions and population record first. Use one independent unbiased bounded draw per index with replacement, retain the original ordered ranks, recompute the full registry against the recorded digest, and commit all required non-outcome evidence before training. Never draw again on failure. The OS randomness transaction and scientific dispatch are still disabled.

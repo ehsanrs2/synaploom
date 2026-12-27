@@ -10,7 +10,7 @@ from __future__ import annotations
 from synaploom.research.m13b_d1a_runner_control_cpu import (
     ARMS, LIMIT_MS, N, TIMEOUT_MS, digest,
 )
-from synaploom.research.m13b_d1a_seed_population import prospective_population
+from synaploom.research.m13b_d1a_seed_population import checked_population, _map_ordinal
 
 KIND = "M13B_D1A_REAL_SUPERVISOR_CONTRACT_V1"
 FAILURES = ("FAILED", "TIMEOUT", "INTERRUPTED", "INVALID", "UNKNOWN_RELEASE")
@@ -25,15 +25,27 @@ def _int(value, minimum=0):
     return type(value) is int and minimum<=value<=2**63-1
 
 
+def registry_from_ordinals(ordinals, *, population, expected_population_sha256):
+    """Deterministic audit of 360 supplied ranks. No entropy source or draw."""
+    reviewed = checked_population(population)
+    if (not _sha(expected_population_sha256)
+            or reviewed["record_sha256"] != expected_population_sha256):
+        raise ValueError("detached population mismatch")
+    if type(ordinals) is not list or len(ordinals) != N:
+        raise ValueError("expected exactly 360 supplied ordinals")
+    return _registry([_map_ordinal(reviewed, rank) for rank in ordinals], reviewed)
+
+
 def registry_candidate(draws: list[int], population: dict) -> dict:
     """Bind already-supplied values, never sample. Duplicates are retained.
 
     Population is still prospective; this does NOT freeze it or authenticate
     the RNG transaction. Only the future custodian supplies actual draws.
     """
-    if type(population) is not dict or population != prospective_population(
-            population.get("historical_and_reserved_values")):
-        raise ValueError("population candidate mismatch")
+    return _registry(draws, checked_population(population))
+
+
+def _registry(draws, population):
     if type(draws) is not list or len(draws)!=N:
         raise ValueError("expected exactly 360 supplied draw values")
     excluded=set(population["excluded_base_values"])

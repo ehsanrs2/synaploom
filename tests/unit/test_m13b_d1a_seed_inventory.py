@@ -196,3 +196,55 @@ def test_owner_history_record_replays_against_exact_inventory(history):
     report = history.reconcile(declaration(complete=True))
     assert record["reconciliation"] == report
     assert report["population_record_sha256"] == json.loads(MANIFEST.read_text())["population_record_sha256"]
+
+
+def test_rank_registry_uses_every_gap_and_preserves_duplicate_indices():
+    from synaploom.research import m13b_d1a_supervisor_contract as control
+
+    manifest = json.loads(MANIFEST.read_text())
+    values = set()
+    for entry in manifest["epoch_base_ranges"]:
+        for base in expand(entry["ranges"]):
+            values.update(base + start + e for start in STAGE_STARTS for e in range(20))
+    for entry in manifest["other_ranges"]:
+        values.update(expand(entry["ranges"]))
+    population = seeds.prospective_population(sorted(values))
+    kw = dict(population=population, expected_population_sha256=manifest["population_record_sha256"])
+    # Independent gap walk. Repeat boundaries instead of sampling.
+    cases = []
+    ordinal = 0
+    gaps = manifest["excluded_base_ranges"]
+    for (_, end), (start, _) in pairwise(gaps + [[HIGH + 1, HIGH + 1]]):
+        width = start - end - 1
+        cases.extend([(ordinal, end + 1), (ordinal + width - 1, start - 1)])
+        ordinal += width
+    cases = (cases * 360)[:360]
+    ranks = [r for r, _ in cases]
+    registry = control.registry_from_ordinals(ranks, **kw)
+    assert registry == control.registry_candidate([s for _, s in cases], population)
+    assert not registry["science_executable"]
+    assert len({slot["slot_id"] for slot in registry["slots"]}) == 720
+    assert [s["draw_index"] for s in registry["slots"][::2]] == list(range(360))
+    assert [s["arm"] for s in registry["slots"][::2]] == list(control.ARMS) * 180
+    changed = control.registry_from_ordinals(ranks[::-1], **kw)
+    with pytest.raises(ValueError):
+        control.bind_registry(changed, population=population,
+                              expected_registry_sha256=control.digest(registry))
+    for invalid in (ranks[:-1], ranks + [0], [False] + ranks[1:], ranks[:-1] + [ordinal]):
+        with pytest.raises(ValueError):
+            control.registry_from_ordinals(invalid, **kw)
+    with pytest.raises(ValueError, match="detached population"):
+        control.registry_from_ordinals(ranks, population=population, expected_population_sha256="0"*64)
+
+
+@pytest.mark.parametrize("key", ["minimum", "population_count", "science_executable"])
+def test_population_rejects_numerically_equal_type_drift(key):
+    from synaploom.research import m13b_d1a_supervisor_contract as control
+
+    report = seeds.prospective_population([13])
+    changed = {**report, key: float(report[key])}
+    assert changed == report
+    with pytest.raises(ValueError, match="population report mismatch"):
+        seeds.base_at_ordinal(changed, 0)
+    with pytest.raises(ValueError, match="population report mismatch"):
+        control.registry_candidate([LOW] * 360, changed)
