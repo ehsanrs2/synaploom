@@ -59,9 +59,20 @@ def _allocate():
     torch.cuda.synchronize()
 
 
+def _check_window(root, start, case):
+    origin = start["origin"]
+    if type(origin) is not int or origin < 0:
+        raise ValueError("invalid service origin")
+    limit = _worker_limit(origin, case)
+    if (root / "blocked").exists() or not origin <= host._boottime_ns() < limit:
+        raise TimeoutError("service outside occupied window")
+    return limit
+
+
 def _worker(root, case, child=False):
     import torch
     start, _ = io._read(root, "start")
+    limit = _check_window(root, start, case)
     device = start.get("device", "cuda:0")
     visible = "" if device == "cpu" else "0"
     if (not os.environ.get("INVOCATION_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") != visible
@@ -85,7 +96,7 @@ def _worker(root, case, child=False):
                                   "cuda": torch.version.cuda})
     if case in ("stop", "crash"):
         while not (root / "observed").exists():
-            time.sleep(.05)
+            time.sleep(_remaining(limit, .05))
         if case == "crash":
             os._exit(73)
         time.sleep(30)
@@ -96,7 +107,8 @@ def _worker(root, case, child=False):
     if "device" in start:
         # The parent must durably bind the live process before model execution.
         while not (root / "go").exists():
-            time.sleep(.02)
+            time.sleep(_remaining(limit, .02))
+    _check_window(root, start, case)
     begin = host._boottime_ns()
     profile = {}
     evidence = _generated_payload(case, device=device, profile=profile)
