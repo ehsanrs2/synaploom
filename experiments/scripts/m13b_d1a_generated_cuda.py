@@ -186,7 +186,7 @@ def _exit_matches(case, code, state):
     return code == 0
 
 
-def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
+def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, device="cuda:0"):
     expected = 2 if case in ("stop", "crash") else 1
     limit_ns = _worker_limit(origin, case)
     cleanup_ns = _cleanup_limit(origin, case)
@@ -216,7 +216,10 @@ def _observe(root, unit, case, proc, origin, *, writer=None, device="cuda:0"):
     else:
         raise RuntimeError("live service ownership unverified")
     ready_ms = host._elapsed_ms(origin)
-    observed = io._write_new(root, "observed", {"group": group, "identities": identities,
+    if journal._read(root, "start")[1] != reservation_hash:
+        raise ValueError("reservation changed before admission")
+    observed = io._write_new(root, "observed", {"reservation_sha256": reservation_hash,
+                                               "group": group, "identities": identities,
                                               "elapsed_ms": ready_ms})
     if writer is not None:
         writer.running(**identities[0])
@@ -293,12 +296,12 @@ def probe(case):
         io._sync_dir(ROOT)
         unit = "synaploom-generated-" + token + ".service"
         origin = host._boottime_ns()
-        io._write_new(root, "start", {"case": case, "unit": unit, **guard.reservation(origin, TIMEOUT_MS.get(case, 25000)),
+        reservation_hash = io._write_new(root, "start", {"case": case, "unit": unit, **guard.reservation(origin, TIMEOUT_MS.get(case, 25000)),
                                       "properties_sha256": digest(props)})
         proc = None
         try:
             proc = _launch(root, case, unit)
-            report = _observe(root, unit, case, proc, origin)
+            report = _observe(root, unit, case, proc, origin, reservation_hash=reservation_hash)
         except BaseException:
             released = _stop_and_check(root, unit, proc, "cuda:0", _cleanup_limit(origin, case))
             io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin),
@@ -362,13 +365,13 @@ def _service(writer, device):
     slot = writer.start()
     arm = slot["arm"]
     origin = writer.origin + writer.start_ns
-    io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
+    reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
                                   **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
                                   "properties_sha256": digest(_properties(arm))})
     proc = None
     try:
         proc = _launch(root, arm, unit, device)
-        metrics = _observe(root, unit, arm, proc, origin, writer=writer, device=device)
+        metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
         released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm))
         failure = io._write_new(root, "blocked", {"release_observed": released,
@@ -395,10 +398,11 @@ def _check_session(root, writer, receipt, metrics):
         directory = ROOT / service["service"]
         release, release_hash = journal._read(directory, "release")
         observed, observed_hash = journal._read(directory, "observed")
-        start, _ = journal._read(directory, "start")
+        start, reservation_hash = journal._read(directory, "start")
         _, start_hash = journal._read(root, f"{i:03}.start")
         go, _ = journal._read(directory, "go")
-        if (start["deadline"] != _worker_limit(start["origin"], slot["arm"])
+        if (observed["reservation_sha256"] != reservation_hash
+                or start["deadline"] != _worker_limit(start["origin"], slot["arm"])
                 or go != {"observed_sha256": observed_hash} or start["journal_start"] != start_hash
                 or start["properties_sha256"] != digest(_properties(slot["arm"]))
                 or start["device"] != writer.manifest["device"] or slot["arm"] != start["case"]

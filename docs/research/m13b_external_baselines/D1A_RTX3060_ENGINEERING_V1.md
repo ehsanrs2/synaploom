@@ -181,3 +181,16 @@ These tests intentionally trigger service stop and crash. They do not measure ma
 At 4056868 an external harness launched the generated fixed_sparse_mlp probe on CUDA 12.6, driver 575.64.03, RTX 3060. It verified that the launch PID matched the durable owner, waited six seconds after observation, checked the sole GPU PID against the service identity and confirmed the worker completion record was absent. It sent SIGKILL only to its own launcher. BOOTTIME from prelaunch was 10.440 s at injection and 10.602 s when both cgroup removal and an empty compute PID list were observed. Service result signal 9. Generated directory a2d4819b42e24d20bb58ba93ac5edf3e retains start, guard, ready and observed only. Treat as interrupted and never resume. Wall 10.67 s rounded up to 11 s. **Engineering 1,206 of 7,200 s, 5,994 s remaining. Scientific 0 of 108,000 s.**
 
 The worker's precise instruction at interruption was unobserved. Neither allocation-specific nor optimizer-specific fault coverage follows. The guard checks pidfd and BOOTTIME every 20 ms while runnable. It depends on a working user manager, unified writable service cgroup, scheduler, kernel and driver. Suspension, blocked tasks, simultaneous guard loss or delayed teardown can exceed measured latency. Relative systemd lifetime is a backup. The provisional 10 s margin remains unapproved.
+
+### Explicit boundary faults on d57486c plus the opt-in test
+
+Run tests/unit/test_d1a_live_cuda_loss.py one phase at a time with D1A_CUDA_LOSS set to allocated or optimizer in the local cu126 environment. A private copy of the guard launches a test shim. The launcher remains alive to witness release while a disposable process supplies the supervised pidfd identity. The shim hangs immediately after the allocation arithmetic check or on the first optimizer post-hook in generated fixed_sparse_mlp. The host checks both cgroup identities and exclusive compute PID before terminating the disposable owner. Times include observation of process disappearance, empty or removed cgroup and empty GPU PID list.
+
+| Local evidence directory | Phase | Release latency | Command wall | Charge |
+|---|---|---:|---:|---:|
+| be7be099937a444dad050154159e5afc | allocated | 129.709377 ms | 4.18 s | 5 s |
+| a0ab81bb77044ee38125f3a443178355 | optimizer | 143.109571 ms | 4.44 s | 5 s |
+
+Both passed and retained blocked records. The test shortens the guard reservation to 30 s. It does not simulate a blocked kernel call or driver hang. **Engineering 1,216 / 7,200 s, 5,984 s remaining. Scientific 0 / 108,000 s.** No result supports expanding the resource ceiling.
+
+Review identified a marker publication race. After switching to a hard link following the durable pending write and arranging owner termination before service wait on error, optimizer boundary 8004ce2ab9fa4396b07b1583480dc4f1 passed in 4.33 s wall, release observed at 186.095715 ms. Additional charge 5 s. **Engineering 1,221 / 7,200 s, 5,979 s remaining. Scientific 0 / 108,000 s.** The new launcher also binds the full reservation hash through observation and release. A separate CPU regression shifts origin and deadline together after closure and requires rejection.

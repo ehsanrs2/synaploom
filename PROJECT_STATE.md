@@ -629,3 +629,9 @@ D4 HOLD. A separate transient-service guard now monitors the supervisor via pidf
 ### Generated one-shot transaction and hardware evidence
 
 At 4056868 the generated CPU pair closed in 170.104 s through verification. An interrupted generated CUDA probe cost 11 s ([ledger](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md)). **5,994 engineering GPU seconds remain. Scientific 0 / 108,000 s.** The generated transaction uses a fixed claim per private custody root, binds its receipt and withholds the full ceiling on ambiguity. Withholding is a scheduling block, not measured spending. 72 targeted tests passed including 720-slot closure and three live CPU faults. The guard PID file now uses mode 0600. D4 HOLD. Next verify actual allocation and optimizer boundaries, pin a single production custody root across invocations and integrate admission with the live runner. No freeze, draw or study execution.
+
+### Generated CUDA boundary faults following d57486c
+
+Two opt-in RTX 3060 tests passed after allocation and at the first optimizer post-hook with a disposable owner. [Ledger](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) now records **1,216 / 7,200 engineering seconds, 5,984 remaining** and zero scientific seconds. D4 HOLD. No sample drawn or retry. Next bind the reservation to the live dispatch and sole custody path, check interruption recovery and late release under that binding, then reassess feasibility and final pins. These boundary tests do not justify repeating GPU timing in isolation.
+
+Review follow-up on the same branch. Bound the complete reservation hash into the release chain and fixed publication of the test boundary marker. The updated optimizer fault test passed. **Engineering 1,221 / 7,200 s, 5,979 s remaining. Scientific 0 / 108,000 s.** D4 remains HOLD.

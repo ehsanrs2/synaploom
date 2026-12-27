@@ -185,12 +185,19 @@ def test_manager_timeout_still_checks_process_release(probe, simulated, monkeypa
     assert probe.io._read(session, "receipt")[0]["status"] == "UNKNOWN_RELEASE"
 
 
-@pytest.mark.parametrize("damage", ["000.release", "observed", "receipt"])
+@pytest.mark.parametrize("damage", ["000.release", "observed", "receipt", "shift"])
 def test_damage_after_closure_blocks_verification(probe, simulated, monkeypatch, damage):
     root, events = simulated
     check = probe._check_session
 
     def corrupt(directory, writer, receipt, metrics):
+        if damage == "shift":
+            service = root / metrics[0]["service"]
+            start, _ = probe.io._read(service, "start")
+            start["origin"] += 1
+            start["deadline"] += 1
+            (service / "start").write_bytes(probe.io._canonical(start))
+            return check(directory, writer, receipt, metrics)
         victim = {"000.release": directory / damage, "receipt": directory.parent / damage,
                   "observed": root / metrics[0]["service"] / damage}[damage]
         victim.write_bytes(b"{}\n")
