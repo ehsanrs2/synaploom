@@ -135,3 +135,43 @@ Seconds of host wall time. Train runs from the validated batch until entry to th
 The extra post-step witness accounted for 29.32–29.36% of fixed core time and includes checks of mask identity, disabled weights and momentum. Keep these checks. Measured final momentum storage was 3,829,136 bytes for progressive and 4,688,904 for fixed in both runs, consistent with the [D2 ledger](D1A_D2_INTERNAL_RESOURCE_REVIEW_V1.md). Peak allocated and reserved bytes matched the previous table. GPU samples reached 62 °C and 889 MiB. Process release, durable replay and within-session repeat equality passed. Independent control-file inspection reproduced the launcher and inventory hashes and verified exit, release and terminal ordering. No comparison of private counts across builds.
 
 Close took the occupied clock to 346.990 s and report verification to 347.013 s. The command took 348.32 s. Charge 349 s, bringing cumulative engineering usage to **1,120 / 7,200 s** with 6,080 s left. Keep the earlier timing sensitivity including slower observations. No scientific budget consumed. The fixed service exit of 56.144 s exceeds the previous integrated maximum of 56.085 s by 59 ms, so the earlier integrated table alone is not an envelope of all builds.
+
+## D4 resource decision evidence · 2026-12-27
+
+**Internal recommendation — keep the approved design and ceiling, hold scientific execution.** The most conservative measured-input scenario below fits at 1.50×, but this is not a guarantee or a qualified margin. No evidence yet warrants a smaller study.
+
+After over six hours without a project GPU session, the fixed service ran first on [revision 788697b](https://github.com/ehsanrs2/synaploom/commit/788697b9f4a7db91e95de7e2309cac3a28c53200). The host had been up for nearly 11 hours, with no compute PID before launch. The display was active. This measures a fresh process after a gap in project use. The machine was not rebooted, caches were not cleared, and other usage during the gap was not observed. Use the existing isolated `--confirm-generated-gpu fixed_sparse_mlp` path. It lacks the integrated session's second durable writer, so retain the integrated overhead separately.
+
+Observed ready 2,455 ms, core 55,977 ms, exit 58,848 ms, confirmed release 58,906 ms, occupied through close 58,926 ms. Post-step checks took 16.080 s. The command took 60.27 s. Charge 61 seconds. **Cumulative engineering charge 1,181 of 7,200 s, remaining 6,019 s.** No scientific draw, actual study outcome or protected input. Sampled temperature peaked at 59 °C.
+
+### Combined stress scenario
+
+Use the slowest observed exit across builds for each arm. Add its largest integrated post-exit tail plus 1 ms for rounding, then the worst unassigned integrated session residual of 387 ms to every slot. Thus progressive receives 124,508 + 109 + 387 = 125,004 ms and fixed receives 58,848 + 132 + 387 = 59,367 ms. This combines measurements from different services and charges some intervals repeatedly. It does not bound unobserved stalls or prove that protected inputs take the same time.
+
+```python
+from experiments.scripts.m13b_d1a_timing_replay import ARMS, stress_table
+print(stress_table(dict(zip(ARMS, [(124508, 125004), (58848, 59367)]))))
+```
+
+[Independent ordered reservation test](../../../tests/unit/test_m13b_d1a_timing_replay.py) includes the alternating order and both late timeouts. As before, charge 10 s setup and 10 s final closure and reserve 10 s of cleanup beyond each worker cap. Each admission requires its entire reservation. An unstarted suffix invalidates the study.
+
+| Dilation | Occupied hours | Started | Disposition |
+|---|---:|---:|---|
+| 1.00 | 18.4427 | 720 | fits replay |
+| 1.25 | 23.0520 | 720 | fits replay |
+| 1.50 | 27.6613 | 720 | fits replay |
+| 1.62 | 29.8738 | 720 | fits replay |
+| 1.63 | 29.9748 | 718 | blocked |
+| 1.70 | 29.9558 | 688 | blocked |
+| 1.50 with fixed timeout at index 718 | 27.6205 | 719 | stop, no inference |
+| 1.50 with progressive timeout at index 719 | 27.6953 | 720 | stop, no inference |
+
+Shorter time at 1.70 reflects earlier denial. The 1.62/1.63 transition is specific to this scenario. For a live study qualify the exact release and cleanup paths under failure, including supervisor loss and transient manager unavailability. Multiple waits in the error path can cumulatively exceed the illustrative 10 s. Keep explicit owner resource approval, final protocol and separate manual authorizations outstanding.
+
+### Cleanup wait correction and fault observations
+
+[Engineering revision](https://github.com/ehsanrs2/synaploom/commit/181264574c1e8287cc05dae806057926faf3be0c) shares one absolute BOOTTIME cutoff across manager, launcher, cgroup and GPU cleanup waits. Reserve the last 2 s of the illustrative 10 s for writing. At or beyond the wait cutoff mark release uncertain. A CPU simulation exhausted the 8 s as 3 + 2 + 2 + 1 and rejected release. Neither system calls, process scheduling nor storage are guaranteed to complete within these times.
+
+Two generated, isolated services exercised the revised observation path with a separate-session child ignoring SIGTERM. Stop observed exit at 5,128 ms, release at 5,285 ms and durable close at 5,300 ms. Crash observed exit at 5,290 ms, release at 5,412 ms and close at 5,422 ms. Both observed two live GPU processes, verified termination and empty cgroups, and returned the expected manager status. No compute PID remained afterwards. Wall times were 6.63 and 6.84 s. Charge 14 s. **Cumulative 1,195 of 7,200 s, 6,005 s remaining.**
+
+These tests intentionally trigger service stop and crash. They do not measure manager outage, host failure, power loss or a worst-case storage stall. The 2 s write allowance and 10 s overall margin are engineering choices only. Retain the final execution block.
