@@ -30,7 +30,9 @@ from synaploom.research.m13b_d1a_actual_cpu_training_path import (
 ROOT = Path(__file__).resolve().parents[2]
 KIND = "M13B_D1A_OWNER_HOST_ADMISSION_V1"
 INPUTS = ("uv.lock", "pyproject.toml", ".python-version",
-          "experiments/scripts/m13b_d1a_owner_host_admission.py")
+          "experiments/scripts/m13b_d1a_owner_host_admission.py",
+          "experiments/scripts/m13b_d1a_generated_cuda.py",
+          "experiments/scripts/m13b_d1a_watchdog.py")
 
 
 def git(*args: str) -> str:
@@ -135,10 +137,17 @@ def data_report(path: Path) -> dict:
         path, expected_sha256=admission.H1A2_FEATURE_SHA256)
     _, manifest = admission.validate_and_bind_bundle(
         bundle, feature_dim=512, train_per_class=500, eval_per_class=100)
+    # Independently pin the layout consumed by the per-batch witness.
+    witness = {key: manifest[key] for key in ("kind", "order", "partitions")}
+    witness["tasks"] = [
+        dict(task_id=t["task_id"], classes=t["classes"],
+             train_original_ids=t["train"]["original_ids"],
+             eval_original_ids=t["eval"]["original_ids"]) for t in manifest["tasks"]]
     # No raw features, labels, row lists, predictions, or accuracy exported.
     return {"protected_artifact_opened": True,
             "feature_sha256": admission.H1A2_FEATURE_SHA256,
             "row_manifest_sha256_candidate": manifest["record_sha256"],
+            "adapted_witness_sha256": admission._digest(witness),
             "partition_digests": manifest["partitions"],
             "task_digests": [
                 {"task_id": t["task_id"],

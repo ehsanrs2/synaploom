@@ -358,8 +358,18 @@ def analyze_generated(root, receipt, **plan):
 def _analyze_generated(root, receipt, plan):
     # No endpoint computation until the last private payload and pair pass.
     payloads = _release_generated(root, receipt, plan)
+    report = _paired_report(plan["registry"]["slots"], payloads)
+    return {"kind": KIND, "status": "GENERATED_IUT_ONLY",
+            "registry_sha256": plan["expected_registry_sha256"],
+            "closure_sha256": receipt["closure_sha256"], **report,
+            "analysis_authorized": False, "science_executable": False, "scientific_claim": "NONE"}
+
+
+def _paired_report(slots, payloads):
+    """Only call after validating all indexed pairs and their private evidence."""
+    _require(len(slots) == len(payloads) == 2 * control.N)
     pairs = [{} for _ in range(control.N)]
-    for slot, payload in zip(plan["registry"]["slots"], payloads, strict=True):
+    for slot, payload in zip(slots, payloads, strict=True):
         counts = control.validated_counts(payload["count_events"])
         pairs[slot["draw_index"]][slot["arm"]] = control.count_endpoints(**counts)
 
@@ -373,11 +383,8 @@ def _analyze_generated(root, receipt, plan):
                           for arm in control.ARMS},
             "differences_by_draw_index": [str(d) for d in differences],
         }
-    return {"kind": KIND, "status": "GENERATED_IUT_ONLY",
-            "registry_sha256": plan["expected_registry_sha256"],
-            "closure_sha256": receipt["closure_sha256"], "endpoints": endpoints,
-            "both_reject": all(e["reject_positive_null"] for e in endpoints.values()),
-            "analysis_authorized": False, "science_executable": False, "scientific_claim": "NONE"}
+    return {"endpoints": endpoints,
+            "both_reject": all(e["reject_positive_null"] for e in endpoints.values())}
 
 
 def inspect_interruption(root, **plan):

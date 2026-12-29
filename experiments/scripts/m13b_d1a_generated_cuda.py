@@ -554,7 +554,7 @@ def _service(writer, device):
     return {**metrics, "service": token, "through_commit_ms": host._elapsed_ms(origin)}
 
 
-def _check_session(root, writer, receipt, metrics):
+def _check_session(root, writer, receipt, metrics, *, collect=False):
     """Compare only after durable closure. No analysis or result display."""
     if receipt["status"] != "COMPLETE" or receipt["not_started"]:
         raise ValueError("incomplete engineering session")
@@ -575,6 +575,7 @@ def _check_session(root, writer, receipt, metrics):
             cleanup_commit_margin_ms=MARGIN_MS, close_reserve_ms=journal.GENERATED_CLOSE_MS,
             close_ms=receipt["close_ms"], close_reason=receipt["status"],
             expected_closure_sha256=receipt["closure_sha256"])
+    results = []
     batch = None
     prior = {}
     for i, ((name, running, slot, expected), service) in enumerate(zip(private_files, metrics, strict=True)):
@@ -614,6 +615,9 @@ def _check_session(root, writer, receipt, metrics):
         if (batch != payload["batch_evidence_chain_sha256"]
                 or prior.setdefault((slot["seed"], slot["arm"]), fingerprint) != fingerprint):
             raise ValueError("generated repeat or exposure mismatch")
+        if collect:
+            results.append(payload)
+    return results if collect else None
 
 
 def _session(device, *, study=False):
@@ -695,6 +699,102 @@ def _session(device, *, study=False):
             return dict(session=STUDY, occupied_ms=occupied, analysis_authorized=False,
                         terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
         return {**report, "occupied_ms": occupied}
+
+
+def _verify_terminal(root, detached, manifest, metrics, receipt):
+    """No private reads. Require the externally retained post-fsync observation."""
+    from hashlib import file_digest
+    import json
+    from synaploom.research.m13b_d1a_monitor import violation
+
+    if (root / "deviation").exists() or (root / "blocked").exists():
+        raise ValueError("unresolved session")
+    terminal, terminal_hash = journal._read(root.parent, root.name + ".terminal")
+    tail, tail_hash = journal._read(root, "monitor-end")
+    accounting, accounting_hash = journal._read(root, "accounted")
+    verified, verified_hash = journal._read(root, "verified")
+    claim, commitment = journal._read(root, "claim")
+    expected = dict(receipt_sha256=digest(receipt), service_count=len(metrics),
+                    metrics_sha256=digest(metrics), claim_sha256=commitment)
+    if (detached["session"] != root.name or detached["terminal_sha256"] != terminal_hash
+            or detached["analysis_authorized"] is not False
+            or terminal["claim_sha256"] != commitment or terminal["monitor_end_sha256"] != tail_hash
+            or tail["accounted_sha256"] != accounting_hash
+            or accounting["claim_sha256"] != commitment or accounting["verified_sha256"] != verified_hash
+            or digest(expected) != digest(verified) or claim["manifest_sha256"] != digest(manifest)
+            or receipt["status"] != "COMPLETE" or receipt["not_started"] != 0
+            or len(metrics) != len(manifest["slot_hashes"])):
+        raise ValueError("terminal evidence mismatch")
+    times = [receipt["close_ms"], accounting["through_verification_ms"],
+             tail["through_shutdown_ms"], terminal["through_publication_ms"], detached["occupied_ms"]]
+    if (any(type(t) is not int or t < 0 for t in times)
+            or times != sorted(times) or times[-1] > journal.LIMIT_MS):
+        raise ValueError("invalid terminal time")
+    owners = {}
+    for service in metrics:
+        token = service["service"]
+        if uuid.UUID(token).hex != token:
+            raise ValueError("invalid service")
+        observed, _ = journal._read(root.parent / token, "observed")
+        owner, = observed["identities"]
+        owners["synaploom-generated-" + token + ".service"] = owner["pid"]
+    if len(owners) != len(metrics):
+        raise ValueError("duplicate service")
+    telemetry = root / "telemetry"
+    if telemetry.is_symlink() or not telemetry.is_file():
+        raise ValueError("missing inventory")
+    with telemetry.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != tail["telemetry_sha256"]:
+            raise ValueError("inventory digest mismatch")
+        stream.seek(0)
+        base = None
+        seen = set()
+        busy = count = 0
+        stamp = claim["origin_ns"]
+        for line in stream:
+            row = json.loads(line)
+            unit = row["unit"]
+            if unit is not None and unit not in owners:
+                raise ValueError("unknown service")
+            allowed = {owners[unit]} if unit else set()
+            busy = busy + 1 if not unit and row["util"] > 40 else 0
+            gap = row["boottime_ns"] - stamp
+            if (row["fault"] is not None or row["uuid"] != manifest["device_uuid"]
+                    or gap < 0 or (count and gap != row["gap_ns"])
+                    or (not count and unit is not None)
+                    or violation(base or row, row, allowed, busy, not count)):
+                raise ValueError("invalid monitor sample")
+            base = base or row
+            stamp = row["boottime_ns"]
+            if row["compute"]:
+                seen.add(unit)
+            count += 1
+        if (count != tail["samples"] or not count or unit is not None
+                or seen != set(owners)
+                or not 0 <= times[2]*1_000_000 + claim["origin_ns"] - stamp <= 3_000_000_000):
+            raise ValueError("incomplete monitor coverage")
+    return commitment
+
+
+def _analyze_closed_study(detached):
+    """Explicit private analysis. The unfrozen supervisor refuses before any I/O."""
+    from types import SimpleNamespace
+    slots, manifest = _study_plan()
+    root = ROOT / STUDY
+    journal._private(ROOT)
+    with io._lock(ROOT, create=False):
+        journal._private(root)
+        directory = root / "journal"
+        with journal._existing(directory):
+            receipt, _ = journal._read(root, "receipt")
+            metrics = [journal._read(root, f"{i:03}.metrics")[0] for i in range(len(slots))]
+            commitment = _verify_terminal(root, detached, manifest, metrics, receipt)
+            records, _ = journal._read_control(directory, receipt, slots, manifest)
+            claim, _ = journal._read(root, "claim")
+            observer = SimpleNamespace(slots=slots, manifest=manifest, records=records,
+                                       claim=commitment, origin=claim["origin_ns"])
+            payloads = _check_session(directory, observer, receipt, metrics, collect=True)
+            return journal._paired_report(slots, payloads)
 
 
 def interruption_inventory(device, *, study=False):

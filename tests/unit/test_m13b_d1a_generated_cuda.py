@@ -469,3 +469,64 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
     for field in ("guard_sha256", "launcher_sha256", "device_uuid", "registry_sha256"):
         with pytest.raises(ValueError):
             probe._bind_study(dict(frozen, **{field: "c"*64}))
+
+
+def test_study_analysis_hold_before_io(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, "ROOT", tmp_path / "absent")
+    with pytest.raises(RuntimeError, match="SCIENCE_GPU_NO_GO"):
+        probe._analyze_closed_study({})
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("damage", ["none", "truncate", "missing", "deviation", "late",
+                                    "foreign", "gap", "bad_hash", "wrong_uuid", "no_worker"])
+def test_detached_control_replay(probe, tmp_path, damage):
+    import json
+    from hashlib import sha256
+    write = probe.io._write_new
+    root = tmp_path / "test"
+    root.mkdir()
+    token = "b" * 32
+    service = tmp_path / token
+    service.mkdir()
+    write(service, "observed", {"identities": [{"pid": 42, "start_ticks": 1}]})
+    unit = "synaploom-generated-" + token + ".service"
+    manifest = dict(device_uuid="device", slot_hashes=["slot"])
+    claim = write(root, "claim", dict(origin_ns=0, manifest_sha256=probe.digest(manifest)))
+    metrics = [dict(service=token)]
+    receipt = dict(close_ms=3, status="COMPLETE", not_started=0)
+    verified = write(root, "verified", dict(receipt_sha256=probe.digest(receipt),
+                     claim_sha256=claim, metrics_sha256=probe.digest(metrics), service_count=1))
+    accounted = write(root, "accounted", dict(verified_sha256=verified, claim_sha256=claim,
+                                             through_verification_ms=4))
+    rows = [dict(unit=u, graphics={"1/2":100}, uuid="device", util=12, temp=50, free=9000,
+                 boottime_ns=i*1000000, offset_ns=2, gap_ns=1000000, fault=None,
+                 compute=[42] if u else []) for i, u in enumerate((None, unit, None), 1)]
+    if damage == "foreign":
+        rows[1]["compute"] = [55]
+    if damage == "gap":
+        rows[2]["gap_ns"] += 1
+    if damage == "no_worker":
+        rows[1]["compute"] = []
+    if damage == "wrong_uuid":
+        rows[2]["uuid"] = "other"
+    data = b"".join(json.dumps(row).encode()+b"\n" for row in rows)
+    (root / "telemetry").write_bytes(data[:-1] if damage == "truncate" else data)
+    end = write(root, "monitor-end", dict(samples=3, accounted_sha256=accounted,
+                telemetry_sha256=sha256(data).hexdigest(), through_shutdown_ms=5))
+    terminal = write(tmp_path, "test.terminal", dict(claim_sha256=claim,
+                     monitor_end_sha256=end, through_publication_ms=6))
+    detached = dict(terminal_sha256=terminal, session="test", occupied_ms=7, analysis_authorized=False)
+    if damage == "late":
+        detached["occupied_ms"] = probe.journal.LIMIT_MS + 1
+    if damage == "bad_hash":
+        detached["terminal_sha256"] = "0"*64
+    if damage == "missing":
+        (root / "accounted").unlink()
+    if damage == "deviation":
+        (root / "deviation").touch()
+    if damage == "none":
+        assert probe._verify_terminal(root, detached, manifest, metrics, receipt) == claim
+    else:
+        with pytest.raises((ValueError, FileNotFoundError)):
+            probe._verify_terminal(root, detached, manifest, metrics, receipt)
