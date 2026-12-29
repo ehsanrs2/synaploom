@@ -592,3 +592,7 @@ The generated CPU pair at 1a9ccc6 completed through closure at 170932 ms and thr
 ### 2026-12-27 · B01 shared-parameter control
 
 [Generated intervention and reproduction](research/B01_INTERFERENCE.md). One CPU thread, no RNG, zero GPU seconds. Sixteen B01 tests passed locally. With new accuracy 2/2 and old-to-new diversion 2/4 under both assignments, the old-only diagnostic was 4/4 with disjoint weights and 0/4 with sharing. Active capacity differs. This is a constructed counterexample, not a result on real continual learning data.
+
+### 2026-12-29 · Interference-aware recruitment
+
+[Generated B01 control](research/B01_RECRUITMENT.md) and [prior art](research/B01_RECRUITMENT_PRIOR_ART.md). Across eight dependent rotations of a designed motif, old within-task accuracy averaged 0.7917 for persistent live and stored scores and 0.6875 for scheduled recruitment at identical 0.75 incoming joint accuracy. Each spent four slots. Five harmful requests remained blocked after exhaustion. Threshold and gradient scaling matter. No population inference, no GPU use, no change to D1-A.

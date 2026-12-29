@@ -647,3 +647,7 @@ Review follow-up on the same branch. Bound the complete reservation hash into th
 ### 2026-12-27 · B01 shared-parameter control
 
 [Generated CPU intervention](docs/research/B01_INTERFERENCE.md). With equal new loss change and equal old-to-new diversion, only the shared update reversed the old feature coefficient. Old-only retention separated interference from competition. Test the hypothesis of rising old-probe loss under overlapping updates on disjoint development probes before attributing forgetting to a routing mechanism. No scientific inference, GPU use, change to D1-A or change to the production router. D4 remains HOLD.
+
+### 2026-12-29 · Prospective D4 decision and B01
+
+Owner authorizes [monitored display sharing and bounded operational failure assumptions](docs/research/m13b_external_baselines/D1A_OPERATIONAL_MODEL_V1.md). This replaces physical exclusivity and an unconditional release bound prospectively. D4 is still HOLD. No protocol change, sampling or scientific execution. The [generated recruitment study](docs/research/B01_RECRUITMENT.md) is exploratory only. Next compare conflict magnitude and persistence under stale gradients at matched active capacity over time.
