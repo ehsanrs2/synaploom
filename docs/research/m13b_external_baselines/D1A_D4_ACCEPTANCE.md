@@ -1,5 +1,6 @@
 # D1-A resource decision and launch checklist
 
+ **Prospective revision 2026-12-29.** [Owner operating model](D1A_OPERATIONAL_MODEL_V1.md) replaces the unconditional bound and physical lease only. The table below preserves the historical review. Current resource acceptance requires monitored sharing, verified sole compute ownership, sleep inhibition, complete uncapped accounting and fail-closed fault handling. D4 remains HOLD pending qualification.
 **HOLD at cbcd932, 2026-12-27.** The [owner delegation](../../../PROJECT_STATE.md#2026-12-27--owner-d3-acceptance-and-delegated-d4-review) permits the unchanged freeze, draw and manual host execution only when the corresponding prerequisites pass. This internal review uses repository evidence. No protected outcome, study seed or new benchmark is needed for this decision.
 
 A = scientific validity, B = resource protection, C = reproducibility. All three are mandatory within their stated phase. D = optional. Close D4 when the resource rows and their runner dependencies pass. Complete the other pre-draw rows before freezing and drawing. The real registry and post-run checks occur only at the indicated later stages.
