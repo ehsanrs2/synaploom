@@ -422,3 +422,15 @@ def test_full_generated_dispatch_index(probe, simulated, monkeypatch):
     report = probe.session("cpu")
     assert len(report["services"]) == 720
     assert probe.interruption_inventory("cpu")["started"] == 720
+
+
+def test_deviation_records_untruncated_overrun(probe, simulated, monkeypatch):
+    root, events = simulated
+    elapsed = probe.host._elapsed_ms
+    monkeypatch.setattr(probe.host, "_elapsed_ms",
+                        lambda origin: 108000123 if "accounted" in events else elapsed(origin))
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    record, _ = probe.journal._read(root / probe._namespace("cpu"), "deviation")
+    assert record["observed_ms"] == 108000123 and record["overrun"]
+    assert not record["retry_allowed"] and not record["analysis_authorized"]

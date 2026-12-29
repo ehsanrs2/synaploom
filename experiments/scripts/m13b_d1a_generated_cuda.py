@@ -1,5 +1,7 @@
 """Isolated generated engineering services. Never dispatch science."""
 import argparse
+from contextlib import nullcontext
+from synaploom.research.m13b_d1a_monitor import Monitor
 import importlib.util
 import os
 import pwd
@@ -264,7 +266,10 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
     limit_ns = _worker_limit(origin, case)
     cleanup_ns = _cleanup_limit(origin, case)
     gpu = device == "cuda:0"
+    monitor = getattr(writer, "monitor", None)
     while host._boottime_ns() < limit_ns and proc.poll() is None:
+        if monitor:
+            monitor.check()
         state = host._show("systemctl", unit)
         group = state.get("ControlGroup", "")
         if host._valid_cgroup_path(group) and group.endswith("/" + unit):
@@ -279,8 +284,11 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
                     time.sleep(.02)
                     continue
                 pids.remove(guardian)
+            active = _gpu_pids(_remaining(limit_ns, 3)) if gpu else set()
+            if active - pids:
+                raise RuntimeError("foreign compute at admission")
             if (len(pids) == expected and pids == _markers(root, expected)
-                    and (not gpu or pids == _gpu_pids(_remaining(limit_ns, 3)))):
+                    and (not gpu or pids == active)):
                 identities = [{"pid": p, "start_ticks": host._proc_start_ticks(p)}
                               for p in sorted(pids)]
                 if all(i["start_ticks"] for i in identities):
@@ -299,6 +307,9 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
                                                "group": group, "identities": identities,
                                               "elapsed_ms": ready_ms})
     if writer is not None:
+        if monitor:
+            monitor.worker = "{pid}/{start_ticks}".format(**identities[0])
+            monitor.sample()
         writer.running(**identities[0])
         if host._boottime_ns() >= limit_ns:
             raise RuntimeError("late process admission")
@@ -307,6 +318,8 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
         subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=5)
     # Recheck BOOTTIME during waits, including after workstation suspend.
     while proc.poll() is None:
+        if monitor:
+            monitor.check()
         left = (limit_ns - host._boottime_ns()) / 1e9
         if left <= 0:
             raise RuntimeError("worker deadline")
@@ -322,8 +335,11 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
         group, identities, time.monotonic() + _remaining(release_limit, 5))
     if not released:
         raise RuntimeError("release unverified")
-    while gpu and _gpu_pids(_remaining(release_limit, 3)):
-        time.sleep(_remaining(release_limit, .1))
+    if gpu and _gpu_pids(_remaining(release_limit, 3)):
+        raise RuntimeError("compute context after service exit")
+    if monitor:
+        monitor.unit = monitor.worker = None
+        monitor.sample()
     if (writer is not None and gpu
             and _device_uuid(device, _remaining(release_limit, 3)) != writer.manifest["device_uuid"]):
         raise RuntimeError("device changed during service")
@@ -411,7 +427,7 @@ def _session_plan(device):
                    "cleanup_commit_margin_ms": MARGIN_MS, "science_executable": False}
 
 
-def _stop_and_check(root, unit, proc, device, limit_ns):
+def _stop_and_check(root, unit, proc, device, limit_ns, expected_uuid=None):
     """Share a single wait budget and retain time for the terminal record."""
     limit_ns = min(limit_ns, host._boottime_ns() + (MARGIN_MS - WRITE_RESERVE_MS) * 1_000_000)
     stopped = False
@@ -431,6 +447,8 @@ def _stop_and_check(root, unit, proc, device, limit_ns):
         empty, _, _ = host._wait_release(
             obs["group"], obs["identities"], time.monotonic() + _remaining(limit_ns, 2))
         free = device == "cpu" or not _gpu_pids(_remaining(limit_ns, 3))
+        if expected_uuid and _device_uuid(device, _remaining(limit_ns, 3)) != expected_uuid:
+            return False
         return stopped and empty and free and host._boottime_ns() < limit_ns
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         return False
@@ -444,6 +462,8 @@ def _service(writer, device):
     unit = "synaploom-generated-" + token + ".service"
     if device == "cuda:0" and _gpu_pids():
         raise RuntimeError("device busy")
+    if writer.monitor:
+        writer.monitor.sample()
     slot = writer.start()
     arm = slot["arm"]
     origin = writer.origin + writer.start_ns
@@ -460,10 +480,13 @@ def _service(writer, device):
             raise ValueError("reservation drift")
         _check_dispatch(root, start)
         guard.admit(start)
+        if writer.monitor:
+            writer.monitor.check()
+            writer.monitor.unit = unit
         proc = _launch(root, arm, unit, device)
         metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
-        released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm))
+        released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm), writer.manifest["device_uuid"])
         failure = io._write_new(root, "blocked", {"release_observed": released,
                                 "elapsed_ms": host._elapsed_ms(origin), "unit": unit})
         if writer.phase in ("RUNNING", "EXITED"):
@@ -536,45 +559,62 @@ def _session(device):
         slots, manifest = _session_plan(device)
         token = _namespace(device)
         root, commitment = journal._claim_once(ROOT, token, origin, manifest)
-        metrics = []
-        with journal._new_writer(root / "journal", origin, slots, manifest) as writer:
-            writer.claim = commitment
-            writer.close_reserve_ms = manifest["close_reserve_ms"]
-            try:
-                for slot in slots:
-                    if (journal._read(root, "claim")[1] != commitment
-                            or digest(writer.manifest) != digest(journal._read(writer.root, "manifest")[0])
-                            or digest(slots) != manifest["registry_sha256"]
-                            or host._sha(SCRIPT.read_bytes()) != manifest["launcher_sha256"]
-                            or host._sha(GUARD.read_bytes()) != manifest["guard_sha256"]):
-                        raise ValueError("admission drift")
-                    result = _service(writer, device)
-                    io._write_new(root, f"{len(metrics):03}.metrics", result)
-                    metrics.append(result)
-                receipt = writer.close()
-                io._write_new(root, "receipt", receipt)
-                _check_session(writer.root, writer, receipt, metrics)
-            except BaseException:
-                if writer.phase in ("READY", "STOPPED"):
-                    io._write_new(root, "receipt", writer.close())
-                io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin)})
-                raise
-        report = {"session": token, "device": device, "services": metrics,
-                  "closure_ms": receipt["close_ms"], "science_executable": False}
-        if host._elapsed_ms(origin) > journal.LIMIT_MS:
-            raise TimeoutError("late closure")
-        # Keep the durable index bounded even for 720 service reports.
-        verified = io._write_new(root, "verified", {
-            "receipt_sha256": digest(receipt), "service_count": len(metrics),
-            "metrics_sha256": digest(metrics), "claim_sha256": commitment})
-        elapsed = host._elapsed_ms(origin)
-        if elapsed > journal.LIMIT_MS:
-            raise TimeoutError("late verification")
-        io._write_new(root, "accounted", {"verified_sha256": verified, "claim_sha256": commitment,
-                                         "through_verification_ms": elapsed})
-        occupied = host._elapsed_ms(origin)
-        if occupied > journal.LIMIT_MS:
-            raise TimeoutError("late accounting")
+        monitor = None
+        try:
+            with (Monitor(root, manifest["device_uuid"]) if device == "cuda:0" else nullcontext()) as monitor:
+                metrics = []
+                with journal._new_writer(root / "journal", origin, slots, manifest) as writer:
+                    writer.monitor = monitor
+                    writer.claim = commitment
+                    writer.close_reserve_ms = manifest["close_reserve_ms"]
+                    try:
+                        for slot in slots:
+                            if (journal._read(root, "claim")[1] != commitment
+                                    or digest(writer.manifest) != digest(journal._read(writer.root, "manifest")[0])
+                                    or digest(slots) != manifest["registry_sha256"]
+                                    or host._sha(SCRIPT.read_bytes()) != manifest["launcher_sha256"]
+                                    or host._sha(GUARD.read_bytes()) != manifest["guard_sha256"]):
+                                raise ValueError("admission drift")
+                            result = _service(writer, device)
+                            io._write_new(root, f"{len(metrics):03}.metrics", result)
+                            metrics.append(result)
+                        receipt = writer.close()
+                        io._write_new(root, "receipt", receipt)
+                        _check_session(writer.root, writer, receipt, metrics)
+                    except BaseException:
+                        if writer.phase in ("READY", "STOPPED"):
+                            io._write_new(root, "receipt", writer.close())
+                        io._write_new(root, "blocked", {"elapsed_ms": host._elapsed_ms(origin)})
+                        raise
+                report = {"session": token, "device": device, "services": metrics,
+                          "closure_ms": receipt["close_ms"], "science_executable": False}
+                if host._elapsed_ms(origin) > journal.LIMIT_MS:
+                    raise TimeoutError("late closure")
+                # Keep the durable index bounded even for 720 service reports.
+                verified = io._write_new(root, "verified", {
+                    "receipt_sha256": digest(receipt), "service_count": len(metrics),
+                    "metrics_sha256": digest(metrics), "claim_sha256": commitment})
+                elapsed = host._elapsed_ms(origin)
+                if elapsed > journal.LIMIT_MS:
+                    raise TimeoutError("late verification")
+                io._write_new(root, "accounted", {"verified_sha256": verified, "claim_sha256": commitment,
+                                                 "through_verification_ms": elapsed})
+            if monitor:
+                io._write_new(root, "monitor-end", {
+                    "telemetry_sha256": host._sha((root / "telemetry").read_bytes()),
+                    "accounted_sha256": journal._read(root, "accounted")[1],
+                    "through_shutdown_ms": host._elapsed_ms(origin)})
+            occupied = host._elapsed_ms(origin)
+            if occupied > journal.LIMIT_MS:
+                raise TimeoutError("late accounting")
+        except BaseException:
+            observed = host._elapsed_ms(origin)
+            io._write_new(root, "deviation", {
+                "observed_ms": observed, "overrun": observed > journal.LIMIT_MS,
+                "fault": getattr(monitor, "fault", None) or "execution_or_monitor_failure",
+                "retry_allowed": False, "analysis_authorized": False,
+                "claim_sha256": commitment})
+            raise
         return {**report, "occupied_ms": occupied}
 
 
