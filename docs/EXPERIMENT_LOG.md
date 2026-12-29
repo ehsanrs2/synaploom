@@ -596,3 +596,7 @@ The generated CPU pair at 1a9ccc6 completed through closure at 170932 ms and thr
 ### 2026-12-29 · Interference-aware recruitment
 
 [Generated B01 control](research/B01_RECRUITMENT.md) and [prior art](research/B01_RECRUITMENT_PRIOR_ART.md). Across eight dependent rotations of a designed motif, old within-task accuracy averaged 0.7917 for persistent live and stored scores and 0.6875 for scheduled recruitment at identical 0.75 incoming joint accuracy. Each spent four slots. Five harmful requests remained blocked after exhaustion. Threshold and gradient scaling matter. No population inference, no GPU use, no change to D1-A.
+
+### 2026-12-30 · Shared display monitor and resource decision
+
+[Measured service traces and budget replay](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Monitored generated ABBA completed in 384.36 s command wall. No observed interference, 61 C peak, all four releases verified. Including the prior five-second display check, cumulative charge 1966 engineering seconds, zero science. Full synthetic closure under CPU mock services took 1.363 s. A fresh PyTorch process populated serialization globals, so the isolated worker now uses the same restricted preparation as the admission collector. No protected outcomes, actual draws or confirmatory inference.

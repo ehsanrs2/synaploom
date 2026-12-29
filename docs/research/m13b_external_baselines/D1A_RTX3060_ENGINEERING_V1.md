@@ -209,3 +209,29 @@ Generated ABBA session 5dac2dfe83de4549b7df1766d2d72a70 used the guarded user se
 Closure 353448 ms, through verification 353461 ms. Both exit and overhead components fall within the earlier combined stress inputs. The [ordered replay](../../../tests/unit/test_m13b_d1a_timing_replay.py) therefore retains the larger historical inputs. With a separate prospective 10 s closure reserve, baseline, 125% and 150% consume 66393.560, 82987.040 and 99580.520 s for 720 trajectories. At 170%, 688 start and 32 are withheld. Timeout injections at indices 718 and 719 at 150% stop without retry or inference.
 
 **Admission correction.** Earlier replay charged closure at the end but did not reserve it before dispatch. In the first integrated session's 170% scenario, before the final slot 311883 ms remain (108000000 minus 107688117). This covers 310000 ms for the worker and cleanup but falls short of 320000 ms including closure. Revised replay stops at 719. Historical observations remain unchanged. The new generated transaction and integrated session reserve closure before START. Legacy standalone fixtures retain their V1 behavior. These provisional 10 s reserves cover distinct intervals. No OS bound on scheduling, driver release or durable storage has been established. D4 remains HOLD.
+
+### 2026-12-30 Tehran · operational monitor qualification
+
+[Operating assumptions](D1A_OPERATIONAL_MODEL_V1.md) recorded at dc86d20 before qualification. Read-only display and inhibitor test display-ouxn1un8 (4.46 s wall, five samples with six initial graphics identities) charged 5 s conservatively. Single generated guarded-cuda-v1 ABBA session at 318d090, launched on Dec 29 UTC, consumed 379654 ms internally and 384.36 s command wall including interpreter and setup. Charge 385 s. **Engineering 1966 / 7200 seconds, 5234 remaining. Scientific 0 / 108000 seconds.** No outstanding compute PID. Never reopen the consumed claim.
+
+| Arm | Observed exit ms | Through commit ms |
+|---|---:|---:|
+| Progressive | 132003 | 132190 |
+| Fixed | 58812 | 58993 |
+| Fixed | 58677 | 58876 |
+| Progressive | 127920 | 128105 |
+
+486 private samples across four service identities. Maximum interval 0.954 s, device peak 61 C, minimum free 10854 MiB and sampled peak utilization 53%. No detected fault. Rechecked telemetry and accounting file commitments and per-service release flags. Closure at 379336 ms. A short run cannot establish performance under sustained heat or rule out activity between samples.
+
+Reproduction with integrated_envelope on the four tuples and occupied_ms=379654 yields 1494 ms unassigned including rounding. Charge this on every slot. Take maxima of observed and prior worker exits and post-exit tails separately. Inputs for stress_table are (132003, 133685) and (58848, 60542). The extra 4.706 s process-level residual fits inside the single 10 s setup allowance. The replay includes separate 10 s cleanup and closure reserves. Neither is guaranteed.
+
+| Stress | Started | Occupied seconds | Disposition |
+|---|---:|---:|---|
+| 100% | 720 | 69941.720 | fits replay |
+| 125% | 720 | 87422.600 | fits replay |
+| 150% | 720 | 104902.760 | fits replay |
+| 170% | 653 | 107888.554 | reservation block |
+| 150% timeout at index 718 | 719 | 104741.419 | invalid |
+| 150% timeout at index 719 | 720 | 105012.232 | invalid |
+
+These traces predate monitor transition locking, setup origin adjustment, terminal receipt and optimizer audit changes. They qualify monitored synthetic operation on the measured build only. No scientific inference.

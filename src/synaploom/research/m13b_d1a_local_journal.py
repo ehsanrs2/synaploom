@@ -425,7 +425,16 @@ _CLAIM = "generated-d1a-o0-v1"
 
 def _claim_once(custody, name, origin, manifest):
     """Persist the consumed namespace before any service or worker can start."""
-    _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1"))
+    if name == "d1a-o0-study-v1":
+        # A caller cannot consume the real namespace with a generated plan.
+        approved = contract.run_supervised_science()
+        _require(manifest["kind"] == name and manifest["admission_sha256"] == digest(approved))
+        import pwd
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        _require(custody == home / ".local/state/synaploom/m13b-d1a/engineering"
+                 and custody.resolve() == custody)
+    else:
+        _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1"))
     _private(custody)
     root = custody / name
     root.mkdir(mode=0o700)

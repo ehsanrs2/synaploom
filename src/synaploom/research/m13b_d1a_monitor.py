@@ -1,4 +1,5 @@
 """Private host telemetry for D1-A. No driver configuration or process signalling."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,8 @@ class Monitor:
     def __init__(self, root, expected_uuid):
         self.root = root
         self.expected_uuid = expected_uuid
+        self.hasher = sha256()
+        self.samples = 0
         self.base = self.unit = self.worker = self.fault = None
         self.last = now()
         self.busy = 0
@@ -87,6 +90,11 @@ class Monitor:
             if group.endswith("/" + self.unit):
                 allowed.add(pid)
         return allowed
+
+    def bind(self, unit, worker=None):
+        with self.lock:
+            self.check()
+            self.unit, self.worker = unit, worker
 
     def check(self):
         if self.fault or now() - self.last > 3_000_000_000:
@@ -109,9 +117,12 @@ class Monitor:
                     self.base = dict(row, uuid=self.expected_uuid)
                 reason = violation(self.base, row, self._allowed(row), self.busy, first)
                 self.fault = self.fault or reason
-                self.log.write(json.dumps(dict(row, fault=self.fault), sort_keys=True) + "\n")
+                line = json.dumps(dict(row, fault=self.fault), sort_keys=True) + "\n"
+                self.log.write(line)
                 self.log.flush()
                 os.fsync(self.log.fileno())
+                self.hasher.update(line.encode("ascii"))
+                self.samples += 1
                 self.last = stamp
                 self.check()
             except Exception:
@@ -148,11 +159,22 @@ class Monitor:
         self.stop.set()
         if hasattr(self, "thread") and self.thread.is_alive():
             self.thread.join(2)
+            if self.thread.is_alive():
+                self.fault = "monitor_not_stopped"
         if hasattr(self, "inhibitor"):
             self.inhibitor.stdin.close()
-            self.inhibitor.wait(timeout=2)
+            if self.inhibitor.wait(timeout=2) != 0:
+                self.fault = "inhibitor_failed"
             self.inhibitor.stdout.close()
         self.log.close()
+
+    def verify_log(self):
+        with (self.root / "telemetry").open("rb") as stream:
+            from hashlib import file_digest
+            actual = file_digest(stream, "sha256").hexdigest()
+        if not self.samples or self.hasher.hexdigest() != actual:
+            raise ValueError("telemetry damaged")
+        return actual
 
     def __exit__(self, kind, value, tb):
         try:

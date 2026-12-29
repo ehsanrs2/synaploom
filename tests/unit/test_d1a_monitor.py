@@ -31,3 +31,18 @@ def test_fault_latched(tmp_path, monkeypatch):
         monkeypatch.setattr(monitor, "snapshot", lambda: BASE.copy())
         with pytest.raises(RuntimeError, match="foreign_compute"):
             m.sample()
+
+
+def test_durable_inventory_prefix_cannot_be_removed(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    m = monitor.Monitor(tmp_path, "a")
+    m.inhibitor = SimpleNamespace(poll=lambda: None)
+    path = tmp_path / "telemetry"
+    monkeypatch.setattr(monitor, "snapshot", BASE.copy)
+    with path.open("w") as m.log:
+        m.sample()
+        m.sample()
+    assert m.samples == 2 and m.verify_log() == m.hasher.hexdigest()
+    path.write_bytes(path.read_bytes().split(b"\n", 1)[1])
+    with pytest.raises(ValueError, match="telemetry damaged"):
+        m.verify_log()

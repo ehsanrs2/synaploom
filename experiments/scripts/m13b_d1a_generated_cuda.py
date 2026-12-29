@@ -92,9 +92,48 @@ def _device_uuid(device, timeout=3):
     return raw
 
 
+STUDY = "d1a-o0-study-v1"
+
+
+def _study_plan():
+    # The detached final admission must be provided by the frozen supervisor.
+    # No CLI switch, environment variable or writable manifest can grant it.
+    from synaploom.research.m13b_d1a_supervisor_contract import run_supervised_science
+    return _bind_study(run_supervised_science())
+
+
+def _bind_study(frozen):
+    from synaploom.research import m13b_d1a_supervisor_contract as contract
+    from synaploom.research import m13b_d1a_fullwidth_worker as worker
+    from synaploom.research.m13b_d1a_local_outcomes import validate_pins
+    slots = contract.bind_registry(frozen["registry"], population=frozen["population"],
+                                   expected_registry_sha256=frozen["registry_sha256"])
+    pins = frozen["pins"]
+    validate_pins(pins)
+    if (frozen["device_uuid"] != _device_uuid("cuda:0")
+            or frozen["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
+            or frozen["guard_sha256"] != host._sha(GUARD.read_bytes())
+            or pins["source_inventory_sha256"] != path._digest(path.source_inventory())
+            or pins["admitted_row_manifest_sha256"] != worker.REVIEWED_ROW_CANDIDATE
+            or pins["feature_sha256"] != worker.H1A2_FEATURE_SHA256
+            or pins["fixed_mask_sha256"] != worker.REVIEWED_MASK_CANDIDATE
+            or frozen["cleanup_commit_margin_ms"] != MARGIN_MS
+            or frozen["close_reserve_ms"] != journal.GENERATED_CLOSE_MS):
+        raise ValueError("frozen study identity mismatch")
+    return slots, dict(kind=STUDY, device="cuda:0", pins=pins,
+                       slots_sha256=digest(slots), registry_sha256=frozen["registry_sha256"],
+                       admission_sha256=digest(frozen), slot_hashes=[digest(x) for x in slots],
+                       **{k: frozen[k] for k in ("device_uuid", "launcher_sha256", "guard_sha256",
+                                                 "cleanup_commit_margin_ms", "close_reserve_ms")})
+
+
 def _check_dispatch(root, start):
     device = start["device"]
-    session = ROOT / _namespace(device)
+    namespace = start["namespace"]
+    frozen = _study_plan() if namespace == STUDY else None
+    if namespace != (STUDY if frozen else _namespace(device)):
+        raise ValueError("unknown custody namespace")
+    session = ROOT / namespace
     claim, commitment = journal._read(session, "claim")
     manifest, _ = journal._read(session / "journal", "manifest")
     index = start["index"]
@@ -112,9 +151,11 @@ def _check_dispatch(root, start):
             or type(index) is not int or index < 0
             or digest(slot["slot"]) != manifest["slot_hashes"][index]
             or slot["slot"]["arm"] != start["case"]
-            or slot["slot"]["seed"] != path.SEED
+            or (frozen is None and slot["slot"]["seed"] != path.SEED)
+            or (frozen is not None and (frozen[1] != manifest or frozen[0][index] != slot["slot"]))
             or start["properties_sha256"] != digest(_properties(start["case"]))):
         raise ValueError("dispatch binding mismatch")
+    return slot["slot"], manifest
 
 
 def _check_go(root, start):
@@ -145,7 +186,7 @@ def _worker(root, case, child=False):
     limit = _check_window(root, start, case)
     if case in ARMS:
         guard.admit(start)
-    if ({"dispatch_sha256", "index", "journal_start"} & start.keys()) and "device" not in start:
+    if ({"namespace", "dispatch_sha256", "index", "journal_start"} & start.keys()) and "device" not in start:
         raise ValueError("missing bound device")
     device = start.get("device", "cuda:0")
     visible = "" if device == "cpu" else "0"
@@ -153,7 +194,7 @@ def _worker(root, case, child=False):
             or case != start["case"] or device not in ("cpu", "cuda:0")):
         raise RuntimeError("isolated service required")
     if "device" in start:
-        _check_dispatch(root, start)
+        bound = _check_dispatch(root, start)
         guard.admit(start)
         _check_window(root, start, case)
     if device == "cpu":
@@ -190,12 +231,28 @@ def _worker(root, case, child=False):
     _check_window(root, start, case)
     if "device" in start:
         _check_go(root, start)
-        _check_dispatch(root, start)
+        bound = _check_dispatch(root, start)
         guard.admit(start)
         _check_window(root, start, case)
     begin = host._boottime_ns()
     profile = {}
-    evidence = _generated_payload(case, device=device, profile=profile)
+    if start.get("namespace") == STUDY:
+        from synaploom.research.m13b_d1a_fullwidth_worker import _compose_admitted_trajectory
+        slot, manifest = bound
+        pins = manifest["pins"]
+        source = path.source_inventory()
+        if path._digest(source) != pins["source_inventory_sha256"]:
+            raise ValueError("source changed before worker")
+        # Match the isolated admission collector before the weights-only read.
+        torch.serialization.clear_safe_globals()
+        evidence = _compose_admitted_trajectory(
+            arm=case, seed=slot["seed"], device=device, profile=profile,
+            feature_path=SCRIPT.parents[2] / "data/features/cifar100_resnet18_imagenet1k_v1.pt",
+            source_pin=source, row_pin=pins["admitted_row_manifest_sha256"],
+            witness_pin=pins["original_row_manifest_sha256"],
+            mask_pin=pins["fixed_mask_sha256"])
+    else:
+        evidence = _generated_payload(case, device=device, profile=profile)
     if device == "cuda:0":
         torch.cuda.synchronize()
     elapsed = host._elapsed_ms(begin)
@@ -308,7 +365,7 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
                                               "elapsed_ms": ready_ms})
     if writer is not None:
         if monitor:
-            monitor.worker = "{pid}/{start_ticks}".format(**identities[0])
+            monitor.bind(unit, "{pid}/{start_ticks}".format(**identities[0]))
             monitor.sample()
         writer.running(**identities[0])
         if host._boottime_ns() >= limit_ns:
@@ -338,7 +395,7 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
     if gpu and _gpu_pids(_remaining(release_limit, 3)):
         raise RuntimeError("compute context after service exit")
     if monitor:
-        monitor.unit = monitor.worker = None
+        monitor.bind(None)
         monitor.sample()
     if (writer is not None and gpu
             and _device_uuid(device, _remaining(release_limit, 3)) != writer.manifest["device_uuid"]):
@@ -471,6 +528,7 @@ def _service(writer, device):
     dispatch = io._write_new(writer.root.parent, f"{writer.index:03}.dispatch", binding)
     reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
                                   "dispatch_sha256": dispatch, "index": writer.index,
+                                  "namespace": writer.root.parent.name,
                                   **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
                                   "properties_sha256": digest(_properties(arm))})
     proc = None
@@ -478,11 +536,11 @@ def _service(writer, device):
         start, saved = journal._read(root, "start")
         if saved != reservation_hash:
             raise ValueError("reservation drift")
-        _check_dispatch(root, start)
+        bound = _check_dispatch(root, start)
         guard.admit(start)
         if writer.monitor:
             writer.monitor.check()
-            writer.monitor.unit = unit
+            writer.monitor.bind(unit)
         proc = _launch(root, arm, unit, device)
         metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
@@ -509,6 +567,14 @@ def _check_session(root, writer, receipt, metrics):
     if (commitment != writer.claim or claim["manifest_sha256"] != digest(writer.manifest)
             or claim["origin_ns"] != writer.origin or claim["boot"] != guard.boot()):
         raise ValueError("invalid session claim")
+    if writer.manifest["kind"] == STUDY:
+        admission = journal.contract.run_supervised_science()
+        journal.contract.verify_closed(
+            admission["registry"], population=admission["population"],
+            expected_registry_sha256=admission["registry_sha256"], records=records,
+            cleanup_commit_margin_ms=MARGIN_MS, close_reserve_ms=journal.GENERATED_CLOSE_MS,
+            close_ms=receipt["close_ms"], close_reason=receipt["status"],
+            expected_closure_sha256=receipt["closure_sha256"])
     batch = None
     prior = {}
     for i, ((name, running, slot, expected), service) in enumerate(zip(private_files, metrics, strict=True)):
@@ -522,7 +588,7 @@ def _check_session(root, writer, receipt, metrics):
         _, start_hash = journal._read(root, f"{i:03}.start")
         go, _ = journal._read(directory, "go")
         mapping, dispatch = journal._read(root.parent, f"{i:03}.dispatch")
-        if (start["index"] != i or mapping != {"service": directory.name, "claim_sha256": commitment,
+        if (start["namespace"] != root.parent.name or start["index"] != i or mapping != {"service": directory.name, "claim_sha256": commitment,
                         "journal_start": start_hash}
                 or start["dispatch_sha256"] != dispatch or start["boot"] != claim["boot"]
                 or start["unit"] != "synaploom-generated-" + directory.name + ".service"
@@ -541,6 +607,7 @@ def _check_session(root, writer, receipt, metrics):
         if private_hash != expected or private["slot"] != slot or private["prior"] != running:
             raise ValueError("invalid private evidence")
         payload = private["payload"]
+        journal.validate_payload(slot, writer.manifest["pins"], payload)
         if i % 2 == 0:
             batch = payload["batch_evidence_chain_sha256"]
         fingerprint = digest(payload)
@@ -549,15 +616,18 @@ def _check_session(root, writer, receipt, metrics):
             raise ValueError("generated repeat or exposure mismatch")
 
 
-def _session(device):
+def _session(device, *, study=False):
+    origin = host._boottime_ns()
+    bound_study = _study_plan() if study else None
+    if study and device != "cuda:0":
+        raise ValueError("wrong study device")
     if host.preflight()["status"] != "READY":
         raise RuntimeError("service manager unavailable")
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     journal._private(ROOT)
     with io._lock(ROOT):
-        origin = host._boottime_ns()
-        slots, manifest = _session_plan(device)
-        token = _namespace(device)
+        slots, manifest = bound_study if study else _session_plan(device)
+        token = STUDY if study else _namespace(device)
         root, commitment = journal._claim_once(ROOT, token, origin, manifest)
         monitor = None
         try:
@@ -571,7 +641,7 @@ def _session(device):
                         for slot in slots:
                             if (journal._read(root, "claim")[1] != commitment
                                     or digest(writer.manifest) != digest(journal._read(writer.root, "manifest")[0])
-                                    or digest(slots) != manifest["registry_sha256"]
+                                    or digest(slots) != manifest.get("slots_sha256", manifest["registry_sha256"])
                                     or host._sha(SCRIPT.read_bytes()) != manifest["launcher_sha256"]
                                     or host._sha(GUARD.read_bytes()) != manifest["guard_sha256"]):
                                 raise ValueError("admission drift")
@@ -601,10 +671,16 @@ def _session(device):
                                                  "through_verification_ms": elapsed})
             if monitor:
                 io._write_new(root, "monitor-end", {
-                    "telemetry_sha256": host._sha((root / "telemetry").read_bytes()),
+                    "telemetry_sha256": monitor.verify_log(), "samples": monitor.samples,
                     "accounted_sha256": journal._read(root, "accounted")[1],
                     "through_shutdown_ms": host._elapsed_ms(origin)})
             occupied = host._elapsed_ms(origin)
+            if monitor:
+                io._write_new(ROOT, token + ".terminal", {
+                    "claim_sha256": commitment,
+                    "monitor_end_sha256": journal._read(root, "monitor-end")[1],
+                    "through_publication_ms": occupied, "science_executable": False})
+                occupied = host._elapsed_ms(origin)
             if occupied > journal.LIMIT_MS:
                 raise TimeoutError("late accounting")
         except BaseException:
@@ -615,12 +691,15 @@ def _session(device):
                 "retry_allowed": False, "analysis_authorized": False,
                 "claim_sha256": commitment})
             raise
+        if study:
+            return dict(session=STUDY, occupied_ms=occupied, analysis_authorized=False,
+                        terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
         return {**report, "occupied_ms": occupied}
 
 
-def interruption_inventory(device):
+def interruption_inventory(device, *, study=False):
     """Read only control records. Never reopen a consumed namespace or infer release."""
-    root = ROOT / _namespace(device)
+    root = ROOT / (STUDY if study else _namespace(device))
     journal._private(ROOT)
     with io._lock(ROOT, create=False):
         journal._private(root)

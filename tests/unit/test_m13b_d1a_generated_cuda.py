@@ -434,3 +434,38 @@ def test_deviation_records_untruncated_overrun(probe, simulated, monkeypatch):
     record, _ = probe.journal._read(root / probe._namespace("cpu"), "deviation")
     assert record["observed_ms"] == 108000123 and record["overrun"]
     assert not record["retry_allowed"] and not record["analysis_authorized"]
+
+
+def test_study_hold_cannot_consume_claim(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, "ROOT", tmp_path / "engineering")
+    monkeypatch.setattr(probe.host, "preflight", lambda: pytest.fail("premature preflight"))
+    with pytest.raises(RuntimeError, match="SCIENCE_GPU_NO_GO"):
+        probe._session("cuda:0", study=True)
+    with pytest.raises(RuntimeError, match="SCIENCE_GPU_NO_GO"):
+        probe.journal._claim_once(tmp_path, probe.STUDY, 1, {})
+    assert not list(tmp_path.iterdir())
+
+
+def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monkeypatch):
+    from synaploom.research import m13b_d1a_fullwidth_worker as worker
+    from synaploom.research.m13b_d1a_seed_population import prospective_population
+    population = prospective_population([13])
+    registry = probe.journal.contract.registry_candidate([1000000, 1000001]*180, population)
+    monkeypatch.setattr(probe, "_device_uuid", lambda device: "mock")
+    frozen = dict(registry=registry, population=population, registry_sha256=probe.digest(registry),
+                  device_uuid="mock", guard_sha256=probe.host._sha(probe.GUARD.read_bytes()),
+                  launcher_sha256=probe.host._sha(probe.SCRIPT.read_bytes()),
+                  cleanup_commit_margin_ms=10000, close_reserve_ms=10000,
+                  pins=dict(source_inventory_sha256=probe.path._digest(probe.path.source_inventory()),
+                            original_row_manifest_sha256="b"*64,
+                            feature_sha256=worker.H1A2_FEATURE_SHA256,
+                            fixed_mask_sha256=worker.REVIEWED_MASK_CANDIDATE,
+                            admitted_row_manifest_sha256=worker.REVIEWED_ROW_CANDIDATE))
+    slots, manifest = probe._bind_study(frozen)
+    assert slots == registry["slots"] and len(slots) == 720
+    assert len(probe.io._canonical(manifest)) < 65536
+    assert manifest["registry_sha256"] == frozen["registry_sha256"]
+    assert manifest["slots_sha256"] == probe.digest(slots)
+    for field in ("guard_sha256", "launcher_sha256", "device_uuid", "registry_sha256"):
+        with pytest.raises(ValueError):
+            probe._bind_study(dict(frozen, **{field: "c"*64}))

@@ -651,3 +651,7 @@ Review follow-up on the same branch. Bound the complete reservation hash into th
 ### 2026-12-29 · Prospective D4 decision and B01
 
 Owner authorizes [monitored display sharing and bounded operational failure assumptions](docs/research/m13b_external_baselines/D1A_OPERATIONAL_MODEL_V1.md). This replaces physical exclusivity and an unconditional release bound prospectively. D4 is still HOLD. No protocol change, sampling or scientific execution. The [generated recruitment study](docs/research/B01_RECRUITMENT.md) is exploratory only. Next compare conflict magnitude and persistence under stale gradients at matched active capacity over time.
+
+### 2026-12-30 · Monitored generated execution
+
+[Revised evidence and remaining gates](docs/research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). The guarded-cuda-v1 engineering claim was consumed at 318d090. Do not retry or remove it. Five seconds charged for display qualification, 385 for monitored ABBA. **Engineering 1966 / 7200 seconds, 5234 remain. Science 0 / 108000 seconds.** D4 HOLD. No draw or freeze. The prospective shared display decision stands. The study branch stays unreachable through the disabled admission provider. Next validate final detached receipt and release, runtime and adapted witness pins and changes since the monitored run on isolated engineering inputs. Preserve the independent A05 draw and launch gates.

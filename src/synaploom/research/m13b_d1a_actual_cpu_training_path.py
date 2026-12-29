@@ -116,6 +116,29 @@ def _stream(*, full_width=False) -> tuple[ContinualStream, dict[str, Any], dict[
     return ContinualStream(tasks), manifest, parts
 
 
+def _verify_sgd(model, opt, proto, updated):
+    """Check terminal momentum against actual training participation."""
+    if type(opt) is not torch.optim.SGD or len(opt.param_groups) != 1:
+        raise ValueError("unexpected optimizer")
+    group = opt.param_groups[0]
+    params = list(model.parameters())
+    if ([id(p) for p in group["params"]] != [id(p) for p in params]
+            or group["lr"] != proto.learning_rate or group["momentum"] != proto.momentum
+            or group["weight_decay"] != proto.weight_decay or group["dampening"] != 0
+            or group["nesterov"] or group["maximize"]
+            or not updated or set(opt.state) != updated or not updated <= set(params)):
+        raise ValueError("SGD contract mismatch")
+    finite = []
+    for param, state in opt.state.items():
+        buf = state.get("momentum_buffer")
+        if (set(state) != {"momentum_buffer"} or not isinstance(buf, torch.Tensor)
+                or buf.shape != param.shape or buf.dtype != param.dtype or buf.device != param.device):
+            raise ValueError("invalid SGD momentum")
+        finite.append(torch.isfinite(buf).all())
+    if not torch.stack(finite).all().item():
+        raise ValueError("nonfinite SGD momentum")
+
+
 class _Witness:
     """Trusted in-process observer, independent schedule and source-row reference."""
 
@@ -125,6 +148,7 @@ class _Witness:
         self.mask_digest = mask_digest
         self.seed = seed
         self.count_events = []
+        self.updated = set()
         self.steps = self.mask_passes = self.train_batches = self.eval_batches = 0
         self.eval_calls = 0
         self.stage_counts, self.epoch_counts = {}, {}
@@ -196,6 +220,7 @@ class _Witness:
             if self.model.mask_digest() != self.mask_digest:
                 raise ValueError("fixed mask identity drift")
             self.mask_passes += 1
+        self.updated.update(p for g in opt.param_groups for p in g["params"] if p.grad is not None)
         self.steps += 1
         self.pending_train = False
 
@@ -310,6 +335,7 @@ def _run_witnessed_trajectory(arm, *, stream, manifest, parts, proto, seed,
             batch_evidence_observer=batch,
             evaluation_count_observer=count)
         witness.finish(result)
+        _verify_sgd(model, opt, proto, witness.updated)
         if generated_profile is not None:
             generated_profile["momentum_bytes"] = sum(
                 buf.numel() * buf.element_size() for state in opt.state.values()
