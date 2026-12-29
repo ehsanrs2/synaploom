@@ -600,3 +600,7 @@ The generated CPU pair at 1a9ccc6 completed through closure at 170932 ms and thr
 ### 2026-12-30 · Shared display monitor and resource decision
 
 [Measured service traces and budget replay](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Monitored generated ABBA completed in 384.36 s command wall. No observed interference, 61 C peak, all four releases verified. Including the prior five-second display check, cumulative charge 1966 engineering seconds, zero science. Full synthetic closure under CPU mock services took 1.363 s. A fresh PyTorch process populated serialization globals, so the isolated worker now uses the same restricted preparation as the admission collector. No protected outcomes, actual draws or confirmatory inference.
+
+### 2026-12-30 · Terminal replay
+
+The 486 generated telemetry rows from 318d090 passed replay against a synthetic terminal envelope in a disposable copy. Original evidence unchanged. This check is not a new signoff for that historical session. Negative fixtures cover missing accounting, shortened log, foreign compute, missing worker coverage, UUID drift, wrong gap, wrong detached hash, overrun and deviation. Local journal, dispatch and supervisor tests passed 124 with one optional rehearsal skipped. The previous full suite on 1611680 passed 1022 with 29 skips and one sparse invariant warning. No scientific data analysis.

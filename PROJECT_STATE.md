@@ -655,3 +655,7 @@ Owner authorizes [monitored display sharing and bounded operational failure assu
 ### 2026-12-30 · Monitored generated execution
 
 [Revised evidence and remaining gates](docs/research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). The guarded-cuda-v1 engineering claim was consumed at 318d090. Do not retry or remove it. Five seconds charged for display qualification, 385 for monitored ABBA. **Engineering 1966 / 7200 seconds, 5234 remain. Science 0 / 108000 seconds.** D4 HOLD. No draw or freeze. The prospective shared display decision stands. The study branch stays unreachable through the disabled admission provider. Next validate final detached receipt and release, runtime and adapted witness pins and changes since the monitored run on isolated engineering inputs. Preserve the independent A05 draw and launch gates.
+
+### 2026-12-30 · Terminal evidence and analysis boundary
+
+Independent revalidation now requires a detached observation after terminal fsync, a clean session without deviation, matching telemetry and service coverage, and the complete 720-slot chain before paired analysis. The study provider still rejects before I/O. The admission collector records both row layouts and the guard and launcher. Reconcile these candidate hashes on merged main. Do not equate replay with a real terminal receipt. D4 stays HOLD pending final operational qualification and frozen admission. No new GPU charge.
