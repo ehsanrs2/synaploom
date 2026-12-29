@@ -82,13 +82,25 @@ def _margin(value):
     return value
 
 
-def slot_deadlines(arm, *, start_ms, cleanup_commit_margin_ms):
+def _close_reserve(value):
+    # Zero preserves legacy declarations that predate a separate closing reserve.
+    if not _int(value) or value >= LIMIT_MS:
+        raise ValueError("invalid closure reserve")
+    return value
+
+
+def _reserve_fields(value):
+    """Leave V1 declarations byte-identical when no reserve was specified."""
+    return {"close_reserve_ms": value} if _close_reserve(value) else {}
+
+
+def slot_deadlines(arm, *, start_ms, cleanup_commit_margin_ms, close_reserve_ms=0):
     """Elapsed milliseconds from the single occupied-session CLOCK_BOOTTIME origin."""
     margin=_margin(cleanup_commit_margin_ms)
     if arm not in ARMS or not _int(start_ms):
         raise ValueError("invalid arm or occupied timestamp")
     deadline=start_ms+TIMEOUT_MS[arm]
-    if deadline+margin>LIMIT_MS:
+    if deadline+margin+_close_reserve(close_reserve_ms)>LIMIT_MS:
         raise ValueError("insufficient remaining occupied budget")
     return {"worker_deadline_ms":deadline,"terminal_commit_deadline_ms":deadline+margin}
 
@@ -118,7 +130,7 @@ def systemd_service_properties(arm, *, startup_ms, stop_ms,
 
 
 def verify_prefix(registry, *, population, expected_registry_sha256,
-                  records, cleanup_commit_margin_ms):
+                  records, cleanup_commit_margin_ms, close_reserve_ms=0):
     """Verify exact ordered terminal prefix, never open any outcome payload.
 
     release_evidence_sha256 is an external witness commitment, not verification
@@ -129,6 +141,7 @@ def verify_prefix(registry, *, population, expected_registry_sha256,
     slots=bind_registry(registry,population=population,
                         expected_registry_sha256=expected_registry_sha256)
     margin=_margin(cleanup_commit_margin_ms)
+    reserve=_close_reserve(close_reserve_ms)
     if type(records) is not list or len(records)>len(slots):
         raise ValueError("invalid terminal prefix")
     keys={"slot_id","start_ms","worker_end_ms","release_ms","commit_ms","state",
@@ -146,7 +159,7 @@ def verify_prefix(registry, *, population, expected_registry_sha256,
                 or not last<=start<=end<=commit):
             raise ValueError("invalid occupied clock sequence")
         deadlines=slot_deadlines(slot["arm"],start_ms=start,
-                                 cleanup_commit_margin_ms=margin)
+                                 cleanup_commit_margin_ms=margin,close_reserve_ms=reserve)
         state=rec["state"]
         evidence,outcome=rec["release_evidence_sha256"],rec["sealed_outcome_sha256"]
         if state not in ("COMPLETE",*FAILURES):
@@ -178,7 +191,7 @@ def verify_prefix(registry, *, population, expected_registry_sha256,
 
 def verify_closed(registry, *, population, expected_registry_sha256,
                   records, cleanup_commit_margin_ms, close_ms, close_reason,
-                  expected_closure_sha256):
+                  expected_closure_sha256, close_reserve_ms=0):
     """Verify terminal closure structurally; no analysis or decryption.
 
     Unclosed sessions, missing START/terminal, or unknown external release
@@ -187,7 +200,8 @@ def verify_closed(registry, *, population, expected_registry_sha256,
     """
     prefix=verify_prefix(registry,population=population,
                         expected_registry_sha256=expected_registry_sha256,
-                        records=records,cleanup_commit_margin_ms=cleanup_commit_margin_ms)
+                        records=records,cleanup_commit_margin_ms=cleanup_commit_margin_ms,
+                        close_reserve_ms=close_reserve_ms)
     if not _int(close_ms) or close_ms<prefix["last_commit_ms"]:
         raise ValueError("closure before terminal durability")
     if close_ms>LIMIT_MS:
@@ -200,7 +214,7 @@ def verify_closed(registry, *, population, expected_registry_sha256,
         allowed={"COMPLETE"}
     else:
         next_slot=prefix["next_slot"]
-        if close_ms+TIMEOUT_MS[next_slot["arm"]]+cleanup_commit_margin_ms>LIMIT_MS:
+        if close_ms+TIMEOUT_MS[next_slot["arm"]]+cleanup_commit_margin_ms+close_reserve_ms>LIMIT_MS:
             allowed={"BUDGET_EXHAUSTED"}
         else:
             allowed={"INTERRUPTED"}
@@ -209,6 +223,7 @@ def verify_closed(registry, *, population, expected_registry_sha256,
     envelope={"kind":KIND,"registry_sha256":expected_registry_sha256,
               "cleanup_commit_margin_ms":cleanup_commit_margin_ms,
               "records":records,"close_ms":close_ms,"close_reason":close_reason}
+    envelope.update(_reserve_fields(close_reserve_ms))
     if not _sha(expected_closure_sha256) or digest(envelope)!=expected_closure_sha256:
         raise ValueError("detached closure mismatch")
     return {"kind":KIND,"status":close_reason,"completed":prefix["completed"],
