@@ -470,3 +470,19 @@ def test_transaction_reserves_close_before_start(tmp_path, plan, monkeypatch):
             writer.start()
         assert not (writer.root / "000.start").exists()
     assert journal.inspect_generated_transaction(tmp_path, **plan)["status"] == "BLOCKED"
+
+
+def test_transaction_receipt_replays_separate_close_reserve(tmp_path, plan, monkeypatch):
+    with journal.generated_transaction(tmp_path, **plan) as writer:
+        elapsed = journal.LIMIT_MS - journal.TIMEOUT_MS[writer.slots[0]["arm"]]
+        elapsed -= writer.margin + journal.GENERATED_CLOSE_MS - 1
+        monkeypatch.setattr(journal, "_now", lambda: writer.origin + elapsed * 1_000_000)
+        with pytest.raises(ValueError, match="insufficient remaining"):
+            writer.start()
+    root = tmp_path / journal._CLAIM
+    receipt = journal._read(root, "receipt")[0]["receipt"]
+    assert receipt["close_reserve_ms"] == journal.GENERATED_CLOSE_MS
+    report = journal.inspect_closed(root / "session", receipt, **plan)
+    assert report["status"] == "BUDGET_EXHAUSTED" and report["not_started"] == 720
+    with pytest.raises(ValueError, match="detached closure"):
+        journal.inspect_closed(root / "session", dict(receipt, close_reserve_ms=10001), **plan)

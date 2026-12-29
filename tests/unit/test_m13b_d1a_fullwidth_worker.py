@@ -75,3 +75,16 @@ def test_seed_exclusions_cover_base_and_epoch_offsets():
         seeds.base_at_ordinal({**report,"population_count":1},0)
     with pytest.raises(ValueError):
         seeds.prospective_population([True])
+
+
+def test_wrong_witness_pin_denied_before_execution(monkeypatch):
+    monkeypatch.setattr(worker.torch.serialization, "get_safe_globals", lambda: [])
+    monkeypatch.setattr(worker, "source_inventory", lambda: {})
+    monkeypatch.setattr(worker.admission, "read_pinned_tensor_snapshot", lambda *a, **k: {})
+    monkeypatch.setattr(worker, "_bind_fullwidth_bundle", lambda *a, **k: (None, {}, None))
+    monkeypatch.setattr(worker, "_execute_bound", lambda **k: pytest.fail("training reached"))
+    with pytest.raises(ValueError, match="adapted witness"):
+        worker._compose_admitted_trajectory(
+            arm=worker.ARMS[0], seed=worker.SEED_MIN, feature_path="never-opened",
+            source_pin={}, row_pin=worker.REVIEWED_ROW_CANDIDATE,
+            mask_pin=worker.REVIEWED_MASK_CANDIDATE, device="cuda:0", witness_pin="b"*64)

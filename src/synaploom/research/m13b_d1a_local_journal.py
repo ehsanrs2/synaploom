@@ -57,10 +57,11 @@ def _reason(slots, records, margin, elapsed, close_reserve_ms=0):
     return "INTERRUPTED"
 
 
-def _closure(manifest, records, elapsed, reason):
+def _closure(manifest, records, elapsed, reason, close_reserve_ms=0):
     return digest(dict(kind=contract.KIND, registry_sha256=manifest["registry_sha256"],
                        cleanup_commit_margin_ms=manifest["cleanup_commit_margin_ms"],
-                       records=records, close_ms=elapsed, close_reason=reason))
+                       records=records, close_ms=elapsed, close_reason=reason,
+                       **contract._reserve_fields(close_reserve_ms)))
 
 
 def _now():
@@ -95,7 +96,7 @@ class _Writer:
     def __init__(self, root, origin, slots, manifest):
         self.root, self.origin, self.slots = root, origin, slots
         self.manifest = manifest
-        self.close_reserve_ms = 0
+        self.close_reserve_ms = contract._close_reserve(manifest.get("close_reserve_ms", 0))
         self.margin = manifest["cleanup_commit_margin_ms"]
         self.last = self.index = 0
         self.records = []
@@ -129,7 +130,8 @@ class _Writer:
             self.phase = "STOPPED"
             raise ValueError("insufficient remaining occupied budget")
         self.deadlines = contract.slot_deadlines(
-            slot["arm"], start_ms=self.start_ms, cleanup_commit_margin_ms=self.margin)
+            slot["arm"], start_ms=self.start_ms, cleanup_commit_margin_ms=self.margin,
+            close_reserve_ms=self.close_reserve_ms)
         self._append("start", slot=slot, start_ms=self.start_ms)
         _require(self._time() < self.deadlines["worker_deadline_ms"])
         self.phase = "STARTED"
@@ -205,7 +207,9 @@ class _Writer:
         status = _reason(self.slots, self.records, self.margin, elapsed, self.close_reserve_ms)
         return {"head": head, "close_ms": elapsed, "status": status,
                 "not_started": len(self.slots) - self.index,
-                "closure_sha256": _closure(self.manifest, self.records, elapsed, status)}
+                **contract._reserve_fields(self.close_reserve_ms),
+                "closure_sha256": _closure(self.manifest, self.records, elapsed, status,
+                                           self.close_reserve_ms)}
 
 
 def _read(root, name):
@@ -221,7 +225,8 @@ def _verify(root, receipt, plan):
     report = contract.verify_closed(
         **{k: v for k, v in plan.items() if k != "pins"}, records=records,
         close_ms=receipt["close_ms"], close_reason=receipt["status"],
-        expected_closure_sha256=receipt["closure_sha256"])
+        expected_closure_sha256=receipt["closure_sha256"],
+        close_reserve_ms=receipt.get("close_reserve_ms", 0))
     return report, private
 
 
@@ -277,8 +282,18 @@ def _read_control(root, receipt, slots, manifest):
 
     _require(names == set(os.listdir(root)) and close == {"prior": head, "started": started})
     elapsed, reason = receipt["close_ms"], receipt["status"]
+    reserve = contract._close_reserve(receipt.get("close_reserve_ms", 0))
+    if "close_reserve_ms" in manifest:
+        # Legacy guarded manifests committed a reserve before receipts included it.
+        if reserve:
+            _require(reserve == manifest["close_reserve_ms"])
+        for slot, rec in zip(slots, records):
+            contract.slot_deadlines(slot["arm"], start_ms=rec["start_ms"],
+                                    cleanup_commit_margin_ms=manifest["cleanup_commit_margin_ms"],
+                                    close_reserve_ms=manifest["close_reserve_ms"])
     _require(receipt == {"head": close_head, "close_ms": elapsed, "status": reason,
                          "not_started": len(slots) - started,
+                         **contract._reserve_fields(reserve),
                          "closure_sha256": receipt["closure_sha256"]})
     return records, private
 
@@ -410,7 +425,16 @@ _CLAIM = "generated-d1a-o0-v1"
 
 def _claim_once(custody, name, origin, manifest):
     """Persist the consumed namespace before any service or worker can start."""
-    _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1"))
+    if name == "d1a-o0-study-v1":
+        # A caller cannot consume the real namespace with a generated plan.
+        approved = contract.run_supervised_science()
+        _require(manifest["kind"] == name and manifest["admission_sha256"] == digest(approved))
+        import pwd
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        _require(custody == home / ".local/state/synaploom/m13b-d1a/engineering"
+                 and custody.resolve() == custody)
+    else:
+        _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1"))
     _private(custody)
     root = custody / name
     root.mkdir(mode=0o700)
@@ -460,6 +484,8 @@ def inspect_generated_transaction(custody: Path, **plan):
                  and publication["elapsed_ms"] <= LIMIT_MS)
         _require(envelope["claim_sha256"] == commitment)
         receipt = envelope["receipt"]
+        # A legacy generated closure can still be inventoried as control-only.
+        _require(receipt.get("close_reserve_ms", claim["close_reserve_ms"]) == claim["close_reserve_ms"])
         if receipt["status"] == "COMPLETE":
             report = inspect_closed(root / "session", receipt, **plan)
             # Structural inventory only. Explicit release separately validates outcomes.

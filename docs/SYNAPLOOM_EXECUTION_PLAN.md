@@ -167,3 +167,10 @@ Decision and reason / bounded claim / next ID or named blocker:
 - [ ] D4 HOLD. Resolve physical lease and bounded release assumptions, then bind the final immutable production inputs to the reviewed runner and recheck affected gates only. No scientific draw, launch or retry.
 
 - [x] [B01 synthetic interference control](research/B01_INTERFERENCE.md). Retain disjoint old probes and a within-task diagnostic for future development. No D1-A input or outcome was used.
+
+### 2026-12-29 · Operating model and independent B01 work
+
+- [x] Record [owner decision](research/m13b_external_baselines/D1A_OPERATIONAL_MODEL_V1.md) before qualification. Physical exclusivity superseded by monitored compute ownership with controlled display sharing. Keep D4 HOLD pending evidence.
+- [x] [B01 recruitment toy control](research/B01_RECRUITMENT.md) and [primary references](research/B01_RECRUITMENT_PRIOR_ART.md). No D1-A intervention.
+- [x] Generated monitored display session at 318d090, updated stress replay, consistent closure reserve and synthetic 720-record CPU closure.
+- [ ] [Revised D4 gates](research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). Qualify the final receipt and release path, host and data pins and final changes. Never reuse consumed engineering claims. Scientific claim and draw remain untouched.

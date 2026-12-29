@@ -124,3 +124,36 @@ def test_global_budget_overrun_must_be_declared(bound):
         q.verify_closed(registry,**kw,records=[first],close_ms=close,
             close_reason="FAILED",expected_closure_sha256=q.digest({
                 **envelope,"close_reason":"FAILED"}))
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_separate_close_reserve_in_admission_replay_and_receipt(bound, index):
+    registry, kw = bound
+    slot = registry["slots"][index]
+    reserve = 10000
+    margin = kw["cleanup_commit_margin_ms"]
+    last = q.LIMIT_MS - q.TIMEOUT_MS[slot["arm"]] - margin - reserve
+    records = [record(registry["slots"][0], 0)] if index else []
+    q.verify_prefix(registry, **kw, records=records + [record(slot, last)],
+                    close_reserve_ms=reserve)
+    with pytest.raises(ValueError, match="insufficient remaining"):
+        q.verify_prefix(registry, **kw, records=records + [record(slot, last + 1)],
+                        close_reserve_ms=reserve)
+    for elapsed, reason in [(last, "INTERRUPTED"), (last + 1, "BUDGET_EXHAUSTED")]:
+        envelope = dict(kind=q.KIND, registry_sha256=kw["expected_registry_sha256"],
+                        cleanup_commit_margin_ms=margin, records=records, close_ms=elapsed,
+                        close_reason=reason, close_reserve_ms=reserve)
+        args = dict(kw, records=records, close_ms=elapsed, close_reason=reason,
+                    expected_closure_sha256=q.digest(envelope))
+        assert q.verify_closed(registry, **args, close_reserve_ms=reserve)["status"] == reason
+        with pytest.raises(ValueError):
+            q.verify_closed(registry, **args)
+        with pytest.raises(ValueError):
+            q.verify_closed(registry, **args, close_reserve_ms=reserve + 1)
+
+
+@pytest.mark.parametrize("reserve", [-1, True, 0.0, q.LIMIT_MS])
+def test_invalid_closure_reserve_rejected_without_starts(bound, reserve):
+    registry, kw = bound
+    with pytest.raises(ValueError, match="closure reserve"):
+        q.verify_prefix(registry, **kw, records=[], close_reserve_ms=reserve)

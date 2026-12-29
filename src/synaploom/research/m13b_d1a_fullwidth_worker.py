@@ -41,7 +41,7 @@ def _bind_fullwidth_bundle(bundle, *, row_pin):
 
 
 def _compose_admitted_trajectory(*, arm, seed, feature_path: Path, source_pin,
-                                 row_pin, mask_pin, device, profile=None):
+                                 row_pin, mask_pin, device, profile=None, witness_pin=None):
     """Future private worker body. No enabled caller in this revision.
 
     Candidate identities alone are insufficient to authorize this body.
@@ -60,6 +60,9 @@ def _compose_admitted_trajectory(*, arm, seed, feature_path: Path, source_pin,
     bundle = admission.read_pinned_tensor_snapshot(
         feature_path, expected_sha256=H1A2_FEATURE_SHA256)
     stream, witness_manifest, parts = _bind_fullwidth_bundle(bundle,row_pin=row_pin)
+    from synaploom.research.m13b_d1a_actual_cpu_training_path import _digest
+    if _digest(witness_manifest) != witness_pin:
+        raise ValueError("adapted witness identity mismatch")
     identity = admission.fullwidth_model_candidate()
     if identity["fullwidth_mask_sha256_candidate"] != mask_pin:
         raise ValueError("full-width mask identity mismatch")
