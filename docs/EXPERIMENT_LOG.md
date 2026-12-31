@@ -604,3 +604,7 @@ The generated CPU pair at 1a9ccc6 completed through closure at 170932 ms and thr
 ### 2026-12-30 · Terminal replay
 
 The 486 generated telemetry rows from 318d090 passed replay against a synthetic terminal envelope in a disposable copy. Original evidence unchanged. This check is not a new signoff for that historical session. Negative fixtures cover missing accounting, shortened log, foreign compute, missing worker coverage, UUID drift, wrong gap, wrong detached hash, overrun and deviation. Local journal, dispatch and supervisor tests passed 124 with one optional rehearsal skipped. The previous full suite on 1611680 passed 1022 with 29 skips and one sparse invariant warning. No scientific data analysis.
+
+## 2026-12-31 · D1-A engineering only
+
+[Generated terminal attempt](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) blocked before GO at f1e9627. Release unverified. Distinct CUDA visibility inventories reproduced. No retry, no scientific outcome or inference. D4 HOLD. Charged 20 additional engineering seconds including diagnostics.

@@ -235,3 +235,32 @@ Reproduction with integrated_envelope on the four tuples and occupied_ms=379654 
 | 150% timeout at index 719 | 720 | 105012.232 | invalid |
 
 These traces predate monitor transition locking, setup origin adjustment, terminal receipt and optimizer audit changes. They qualify monitored synthetic operation on the measured build only. No scientific inference.
+
+## 2026-12-31 · Failed generated terminal qualification at f1e9627
+
+The one-use terminal-pair-v1 stopped during the first START before READY or GO.
+No scientific slots were dispatched. The guard exited 1. The contemporaneous
+release flag was false. Eight samples showed the worker twice and an empty
+final compute list, maximum gap 0.851 s, peak 46 C, minimum free 11228 MiB.
+Later checks found no compute client or remaining unit cgroup. These observations
+cannot certify the missing release. Preserve the blocked claim and deviation.
+
+Two CUDA-hidden CPU probes agreed. With the same interpreter and four threads,
+changing visibility from empty to 0 changed only torch_build_config among
+the hashed fields. A monitored transient synthetic allocation independently
+reproduced the worker digest before and after arithmetic. This mismatch suffices
+to reject V1. Worker stderr was suppressed, so the exact exception is unknown.
+No precise build-line difference was verified. The follow-up inspection stopped
+at admission when display_active became Disabled. Preserve the display rule.
+
+Charge 10 s for 9.12 s outer wall (5656 ms internal), 5 s for the 4.29 s
+allocation diagnostic, 3 s conservatively for both visibility checks together
+(2.9 s, no explicit tensor allocation), and 2 s for 1.41 s failed admission.
+The standalone configuration comparison lacked continuous GPU telemetry.
+It is diagnostic only. Total engineering 1986 of 7200 s. Science 0 of 108000 s.
+
+The revised candidate binds both full inventory digests in the manifest and
+rejects an unknown role or configuration. The separate role-bound-pair-v1
+is reserved for checking these changes and durable return verification with
+generated inputs. Require active display, normal host admission and an unused
+namespace before starting. Never resume V1 or infer scientific acceptance.

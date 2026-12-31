@@ -659,3 +659,7 @@ Owner authorizes [monitored display sharing and bounded operational failure assu
 ### 2026-12-30 · Terminal evidence and analysis boundary
 
 Independent revalidation now requires a detached observation after terminal fsync, a clean session without deviation, matching telemetry and service coverage, and the complete 720-slot chain before paired analysis. The study provider still rejects before I/O. The admission collector records both row layouts and the guard and launcher. Reconcile these candidate hashes on merged main. Do not equate replay with a real terminal receipt. D4 stays HOLD pending final operational qualification and frozen admission. No new GPU charge.
+
+### 2026-12-31 · D4 HOLD after generated START failure
+
+Base main 23e8c29 (#107). [Failure and runtime investigation](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Preserve consumed terminal-pair-v1. Engineering 1986/7200 s, 5214 s left. Science 0/108000 s. The display became inactive. Next verify active display and runtime pins, then qualify role-bound-pair-v1 once on generated inputs. Require release and detached return verification. Reconcile [population V2](docs/research/m13b_external_baselines/D1A_SEED_SUPPLEMENT_V2.json) on merged main before freeze. No registry, draw, claim for science or protected analysis. H1a benefit remains unestablished.
