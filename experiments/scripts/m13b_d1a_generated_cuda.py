@@ -117,6 +117,7 @@ def _runtime_pins():
 
 # Same cu126 installation. torch.__config__.show() depends on device visibility.
 # Pin both complete inventories. Never learn either value during a study.
+REVIEWED_WITNESS = "2d5f66da611a2375bbe074fa29bd2219f6181bd1c20cb8238a5b2e9a56d92b23"
 SUPERVISOR_RUNTIME = "29d76926dc7f1f048ee84dc61f7c988244f9b8a5128fcc8d50aaaf4da8c26508"
 WORKER_RUNTIME = "4bfb3de35858c3b4583153298060c26c1cde274a6008ff33f761656d90d5f28f"
 
@@ -151,6 +152,7 @@ def _bind_study(frozen):
             or frozen["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
             or frozen["guard_sha256"] != host._sha(GUARD.read_bytes())
             or pins["source_inventory_sha256"] != path._digest(path.source_inventory())
+            or pins["original_row_manifest_sha256"] != REVIEWED_WITNESS
             or pins["admitted_row_manifest_sha256"] != worker.REVIEWED_ROW_CANDIDATE
             or pins["feature_sha256"] != worker.H1A2_FEATURE_SHA256
             or pins["fixed_mask_sha256"] != worker.REVIEWED_MASK_CANDIDATE

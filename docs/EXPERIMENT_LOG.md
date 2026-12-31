@@ -608,3 +608,7 @@ The 486 generated telemetry rows from 318d090 passed replay against a synthetic 
 ## 2026-12-31 · D1-A engineering only
 
 [Generated terminal attempt](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) blocked before GO at f1e9627. Release unverified. Distinct CUDA visibility inventories reproduced. No retry, no scientific outcome or inference. D4 HOLD. Charged 20 additional engineering seconds including diagnostics.
+
+## 2026-12-31 · D1-A generated role-bound pair
+
+[Two generated services and terminal replay](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) passed on aa79d4c. Charged 193 s. At 150 percent stress the updated scenario leaves 3084.280 s. The 170 percent scenario blocks 67 starts. No scientific draws or H1a inference.

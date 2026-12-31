@@ -30,6 +30,7 @@ KIND = "M13B_D1A_OWNER_HOST_ADMISSION_V1"
 INPUTS = ("uv.lock", "pyproject.toml", ".python-version",
           "experiments/scripts/m13b_d1a_owner_host_admission.py",
           "experiments/scripts/m13b_d1a_generated_cuda.py",
+          "experiments/scripts/m13b_d1a_draw_transaction.py",
           "experiments/scripts/m13b_d1a_watchdog.py")
 
 

@@ -458,7 +458,7 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
                   launcher_sha256=probe.host._sha(probe.SCRIPT.read_bytes()),
                   cleanup_commit_margin_ms=10000, close_reserve_ms=10000,
                   pins=dict(source_inventory_sha256=probe.path._digest(probe.path.source_inventory()),
-                            original_row_manifest_sha256="b"*64,
+                            original_row_manifest_sha256=probe.REVIEWED_WITNESS,
                             feature_sha256=worker.H1A2_FEATURE_SHA256,
                             fixed_mask_sha256=worker.REVIEWED_MASK_CANDIDATE,
                             admitted_row_manifest_sha256=worker.REVIEWED_ROW_CANDIDATE))
@@ -467,6 +467,8 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
     assert len(probe.io._canonical(manifest)) < 65536
     assert manifest["registry_sha256"] == frozen["registry_sha256"]
     assert manifest["slots_sha256"] == probe.digest(slots)
+    with pytest.raises(ValueError, match="identity mismatch"):
+        probe._bind_study(dict(frozen, pins=dict(frozen["pins"], original_row_manifest_sha256="b"*64)))
     for field in ("guard_sha256", "launcher_sha256", "device_uuid", "registry_sha256"):
         with pytest.raises(ValueError):
             probe._bind_study(dict(frozen, **{field: "c"*64}))
@@ -560,3 +562,59 @@ def test_pair_requires_hidden_supervisor_before_claim(probe, monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     with pytest.raises(ValueError, match="hidden CUDA"):
         probe._session("cuda:0", terminal_pair=True)
+
+
+def test_study_scale_terminal_replay(probe, tmp_path):
+    """Generated near-ceiling telemetry with alternating arm durations."""
+    import hashlib
+    import json
+    import os
+    import time
+    if os.getenv("D1A_FULL_DISPATCH_CPU") != "1":
+        pytest.skip("opt-in disk and timing rehearsal")
+    root = tmp_path / "replay"
+    root.mkdir()
+    write = probe.io._write_new
+    metrics = []
+    manifest = dict(device_uuid="fixture", slot_hashes=["slot"]*720)
+    claim = write(root, "claim", dict(origin_ns=0, manifest_sha256=probe.digest(manifest)))
+    stamp = count = 0
+    with (root / "telemetry").open("wb") as log:
+        def sample(unit=None):
+            nonlocal stamp, count
+            stamp += 750
+            count += 1
+            row = dict(boottime_ns=stamp*10**6, gap_ns=750000000, offset_ns=5,
+                       uuid="fixture", graphics={f"{j}/1": 50 for j in range(12)},
+                       compute=[42] if unit else [], unit=unit, util=15, fault=None,
+                       free=10000, temp=60)
+            log.write(json.dumps(row).encode()+b"\n")
+
+        sample()
+        for i in range(720):
+            token = f"{i:032x}"
+            service = tmp_path / token
+            service.mkdir()
+            write(service, "start", dict(origin=stamp*10**6))
+            write(service, "observed", dict(elapsed_ms=750, identities=[dict(pid=42, start_ticks=i+1)]))
+            samples = 278 if i % 4 in (0, 3) else 118
+            for _ in range(samples):
+                sample(f"synaploom-generated-{token}.service")
+            sample()
+            metrics.append(dict(service=token, worker_end_ms=samples*750, release_ms=(samples+1)*750))
+    receipt = dict(close_ms=stamp, status="COMPLETE", not_started=0)
+    start = time.monotonic()
+    verified = write(root, "verified", dict(receipt_sha256=probe.digest(receipt), service_count=720,
+                     claim_sha256=claim, metrics_sha256=probe.digest(metrics)))
+    accounted = write(root, "accounted", dict(verified_sha256=verified, claim_sha256=claim,
+                                             through_verification_ms=stamp))
+    with (root / "telemetry").open("rb") as log:
+        checksum = hashlib.file_digest(log, "sha256").hexdigest()
+    end = write(root, "monitor-end", dict(samples=count, accounted_sha256=accounted,
+                telemetry_sha256=checksum, through_shutdown_ms=stamp))
+    terminal = write(tmp_path, "replay.terminal", dict(claim_sha256=claim,
+                     monitor_end_sha256=end, through_publication_ms=stamp))
+    detached = dict(terminal_sha256=terminal, session="replay", occupied_ms=stamp, analysis_authorized=False)
+    write(tmp_path, "replay.return", detached)
+    assert probe._verify_terminal(root, detached, manifest, metrics, receipt) == claim
+    print(count, stamp, time.monotonic()-start)
