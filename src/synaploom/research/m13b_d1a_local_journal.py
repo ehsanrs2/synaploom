@@ -441,7 +441,7 @@ def _claim_once(custody, name, origin, manifest):
         _require(custody == home / ".local/state/synaploom/m13b-d1a/engineering"
                  and custody.resolve() == custody)
     else:
-        _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1", "terminal-pair-v1"))
+        _require(name in (_CLAIM, "guarded-cpu-v1", "guarded-cuda-v1", "terminal-pair-v1", "role-bound-pair-v1"))
     _private(custody)
     root = custody / name
     root.mkdir(mode=0o700)

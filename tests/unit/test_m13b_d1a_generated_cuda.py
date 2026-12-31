@@ -452,8 +452,8 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
     population = prospective_population([13])
     registry = probe.journal.contract.registry_candidate([1000000, 1000001]*180, population)
     monkeypatch.setattr(probe, "_device_uuid", lambda device: "mock")
-    monkeypatch.setattr(probe, "_runtime_pins", lambda: {"driver":"mock"})
-    frozen = dict(runtime=probe._runtime_pins(), registry=registry, population=population, registry_sha256=probe.digest(registry),
+    monkeypatch.setattr(probe, "_role_pins", lambda: {"driver":"mock"})
+    frozen = dict(runtime=probe._role_pins(), registry=registry, population=population, registry_sha256=probe.digest(registry),
                   device_uuid="mock", guard_sha256=probe.host._sha(probe.GUARD.read_bytes()),
                   launcher_sha256=probe.host._sha(probe.SCRIPT.read_bytes()),
                   cleanup_commit_margin_ms=10000, close_reserve_ms=10000,
@@ -479,7 +479,7 @@ def test_study_analysis_hold_before_io(probe, tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("damage", ["none", "truncate", "missing", "deviation", "late",
+@pytest.mark.parametrize("damage", ["none", "missing_return", "changed_return", "truncate", "missing", "deviation", "late",
                                     "foreign", "gap", "bad_hash", "wrong_uuid", "no_worker", "late_release"])
 def test_detached_control_replay(probe, tmp_path, damage):
     import json
@@ -525,6 +525,10 @@ def test_detached_control_replay(probe, tmp_path, damage):
         detached["occupied_ms"] = probe.journal.LIMIT_MS + 1
     if damage == "bad_hash":
         detached["terminal_sha256"] = "0"*64
+    if damage != "missing_return":
+        write(tmp_path, "test.return", detached)
+    if damage == "changed_return":
+        detached["occupied_ms"] += 1
     if damage == "missing":
         (root / "accounted").unlink()
     if damage == "deviation":
@@ -534,3 +538,25 @@ def test_detached_control_replay(probe, tmp_path, damage):
     else:
         with pytest.raises((ValueError, FileNotFoundError)):
             probe._verify_terminal(root, detached, manifest, metrics, receipt)
+
+
+def test_role_specific_runtime_identity(probe, monkeypatch):
+    for visibility, expected in (("", probe.SUPERVISOR_RUNTIME), ("0", probe.WORKER_RUNTIME)):
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visibility)
+        actual = dict(runtime_sha256=expected, driver="test")
+        monkeypatch.setattr(probe, "_runtime_pins", lambda: actual)
+        assert probe._role_pins() == dict(runtime_sha256=probe.SUPERVISOR_RUNTIME,
+                                          worker_sha256=probe.WORKER_RUNTIME, driver="test")
+        for bad in ("f"*64, probe.WORKER_RUNTIME if not visibility else probe.SUPERVISOR_RUNTIME):
+            actual["runtime_sha256"] = bad
+            with pytest.raises(ValueError, match="unqualified"):
+                probe._role_pins()
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    with pytest.raises(ValueError, match="unqualified"):
+        probe._role_pins()
+
+
+def test_pair_requires_hidden_supervisor_before_claim(probe, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    with pytest.raises(ValueError, match="hidden CUDA"):
+        probe._session("cuda:0", terminal_pair=True)

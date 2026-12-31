@@ -95,7 +95,7 @@ def _device_uuid(device, timeout=3):
 STUDY = "d1a-o0-study-v1"
 
 
-QUALIFICATION = "terminal-pair-v1"
+QUALIFICATION = "role-bound-pair-v1"
 
 
 def _runtime_pins():
@@ -115,6 +115,22 @@ def _runtime_pins():
                 torch=values["torch"], cuda=values["torch_cuda_build"])
 
 
+# Same cu126 installation. torch.__config__.show() depends on device visibility.
+# Pin both complete inventories. Never learn either value during a study.
+SUPERVISOR_RUNTIME = "29d76926dc7f1f048ee84dc61f7c988244f9b8a5128fcc8d50aaaf4da8c26508"
+WORKER_RUNTIME = "4bfb3de35858c3b4583153298060c26c1cde274a6008ff33f761656d90d5f28f"
+
+
+def _role_pins():
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    actual = _runtime_pins()
+    if visible == "" and actual["runtime_sha256"] == SUPERVISOR_RUNTIME:
+        return dict(actual, worker_sha256=WORKER_RUNTIME)
+    if visible == "0" and actual["runtime_sha256"] == WORKER_RUNTIME:
+        return dict(actual, runtime_sha256=SUPERVISOR_RUNTIME, worker_sha256=WORKER_RUNTIME)
+    raise ValueError("unqualified runtime or visibility")
+
+
 def _study_plan():
     # The detached final admission must be provided by the frozen supervisor.
     # No CLI switch, environment variable or writable manifest can grant it.
@@ -130,7 +146,7 @@ def _bind_study(frozen):
                                    expected_registry_sha256=frozen["registry_sha256"])
     pins = frozen["pins"]
     validate_pins(pins)
-    if (frozen["runtime"] != _runtime_pins()
+    if (frozen["runtime"] != _role_pins()
             or frozen["device_uuid"] != _device_uuid("cuda:0")
             or frozen["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
             or frozen["guard_sha256"] != host._sha(GUARD.read_bytes())
@@ -227,7 +243,7 @@ def _worker(root, case, child=False):
     else:
         _allocate()
     if start.get("namespace") in (STUDY, QUALIFICATION):
-        if (bound[1]["runtime"] != _runtime_pins() or not torch.are_deterministic_algorithms_enabled()
+        if (bound[1]["runtime"] != _role_pins() or not torch.are_deterministic_algorithms_enabled()
                 or torch.is_deterministic_algorithms_warn_only_enabled()
                 or torch.get_num_threads() != 4
                 or os.getenv("CUBLAS_WORKSPACE_CONFIG") != ":4096:8"):
@@ -654,11 +670,21 @@ def _check_session(root, writer, receipt, metrics, *, collect=False):
     return results if collect else None
 
 
+def _require_supervisor():
+    import torch
+    if os.environ.get("CUDA_VISIBLE_DEVICES") != "" or torch.cuda.is_initialized():
+        raise ValueError("supervisor requires hidden CUDA")
+
+
 def _session(device, *, study=False, terminal_pair=False):
+    if terminal_pair:
+        _require_supervisor()
     if terminal_pair and (study or device != "cuda:0"):
         raise ValueError("generated CUDA pair only")
     origin = host._boottime_ns()
     bound_study = _study_plan() if study else None
+    if study:
+        _require_supervisor()
     if study and device != "cuda:0":
         raise ValueError("wrong study device")
     if host.preflight()["status"] != "READY":
@@ -671,7 +697,7 @@ def _session(device, *, study=False, terminal_pair=False):
         if terminal_pair:
             token = QUALIFICATION
             slots = slots[:2]
-            manifest.update(kind=token, runtime=_runtime_pins(), registry_sha256=digest(slots),
+            manifest.update(kind=token, runtime=_role_pins(), registry_sha256=digest(slots),
                             slot_hashes=[digest(slot) for slot in slots])
         root, commitment = journal._claim_once(ROOT, token, origin, manifest)
         monitor = None
@@ -728,6 +754,14 @@ def _session(device, *, study=False, terminal_pair=False):
                 occupied = host._elapsed_ms(origin)
             if occupied > journal.LIMIT_MS:
                 raise TimeoutError("late accounting")
+            if monitor:
+                detached = dict(session=token, occupied_ms=occupied, analysis_authorized=False,
+                                terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
+                io._write_new(ROOT, token + ".return", detached)
+                if study:
+                    return detached
+                _verify_terminal(root, detached, manifest, metrics, receipt)
+                report["detached"] = detached
         except BaseException:
             observed = host._elapsed_ms(origin)
             io._write_new(root, "deviation", {
@@ -736,14 +770,6 @@ def _session(device, *, study=False, terminal_pair=False):
                 "retry_allowed": False, "analysis_authorized": False,
                 "claim_sha256": commitment})
             raise
-        if monitor:
-            detached = dict(session=token, occupied_ms=occupied, analysis_authorized=False,
-                            terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
-            io._write_new(ROOT, token + ".return", detached)
-            if study:
-                return detached
-            _verify_terminal(root, detached, manifest, metrics, receipt)
-            report["detached"] = detached
         return {**report, "occupied_ms": occupied}
 
 
@@ -755,6 +781,8 @@ def _verify_terminal(root, detached, manifest, metrics, receipt):
 
     if (root / "deviation").exists() or (root / "blocked").exists():
         raise ValueError("unresolved session")
+    if digest(journal._read(root.parent, root.name + ".return")[0]) != digest(detached):
+        raise ValueError("detached return mismatch")
     terminal, terminal_hash = journal._read(root.parent, root.name + ".terminal")
     tail, tail_hash = journal._read(root, "monitor-end")
     accounting, accounting_hash = journal._read(root, "accounted")
@@ -854,6 +882,7 @@ def _analyze_closed_study(detached):
     """Explicit private analysis. The unfrozen supervisor refuses before any I/O."""
     from types import SimpleNamespace
     slots, manifest = _study_plan()
+    _require_supervisor()
     root = ROOT / STUDY
     journal._private(ROOT)
     with io._lock(ROOT, create=False):
