@@ -235,6 +235,18 @@ def verify_closed(registry, *, population, expected_registry_sha256,
             "science_executable":False}
 
 
-def run_supervised_science(*args, **kwargs):
-    """No executable dispatch until manager, custody and final GO are qualified."""
+def _external_commitments():
+    """Closed until a separately authenticated post-draw release exists."""
     raise RuntimeError("SCIENCE_GPU_NO_GO: supervisor dispatch disabled")
+
+
+def run_supervised_science():
+    """Reconstruct and verify admission on each call. No caller-provided pins."""
+    commitments = _external_commitments()
+    import os
+    import pwd
+    from pathlib import Path
+    from .m13b_d1a_draw_transaction import verify_admission
+
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return verify_admission(home / ".local/state/synaploom/m13b-d1a/admitted", commitments)

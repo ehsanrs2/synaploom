@@ -694,3 +694,26 @@ def test_final_sync_accounting(probe, tmp_path, monkeypatch, elapsed):
         assert observation["occupied_ms"] == elapsed
     with pytest.raises(ValueError, match="post-sync"):
         probe._observed_return(root, before)
+
+
+def test_private_handoff_does_not_publish_or_retry(probe, monkeypatch, capsys):
+    with pytest.raises(RuntimeError, match="SCIENCE_GPU_NO_GO"):
+        probe._private_study_and_analysis()
+    calls = []
+    observation = object()
+
+    def session(device, *, study):
+        calls.append((device, study))
+        return observation
+
+    def analyze(value):
+        assert value is observation
+        raise ValueError("private payload")
+
+    monkeypatch.setattr(probe, "_session", session)
+    monkeypatch.setattr(probe, "_analyze_closed_study", analyze)
+    with pytest.raises(RuntimeError, match="blocked") as caught:
+        probe._private_study_and_analysis()
+    assert caught.value.__context__ is None
+    assert calls == [("cuda:0", True)]
+    assert capsys.readouterr() == ("", "")
