@@ -536,21 +536,31 @@ def _session_plan(device):
                    "cleanup_commit_margin_ms": MARGIN_MS, "science_executable": False}
 
 
+def _request_abort(root, unit, limit_ns):
+    """Only the local watchdog can act on this private, one-use service path."""
+    _remaining(limit_ns, 1)
+    start, reservation = journal._read(root, "start")
+    if (start["unit"] != unit or start["case"] not in ARMS
+            or unit != "synaploom-generated-" + root.name + ".service"):
+        return False
+    io._write_new(root, "abort", {"reservation_sha256": reservation})
+    return True
+
+
 def _stop_and_check(root, unit, proc, device, limit_ns, expected_uuid=None):
     """Share a single wait budget and retain time for the terminal record."""
     limit_ns = min(limit_ns, host._boottime_ns() + (MARGIN_MS - WRITE_RESERVE_MS) * 1_000_000)
+    if proc is None:
+        return False
     stopped = False
     try:
-        subprocess.run(["systemctl", "--user", "stop", unit], timeout=_remaining(limit_ns, 3), check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        stopped = True
-    except (OSError, subprocess.SubprocessError):
+        stopped = _request_abort(root, unit, limit_ns)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         pass
-    if proc is not None:
-        try:
-            proc.wait(timeout=_remaining(limit_ns, 2))
-        except (OSError, subprocess.SubprocessError):
-            stopped = False
+    try:
+        proc.wait(timeout=_remaining(limit_ns, 2))
+    except (OSError, subprocess.SubprocessError):
+        stopped = False
     try:
         obs, _ = journal._read(root, "observed")
         empty, _, _ = host._wait_release(
@@ -576,15 +586,16 @@ def _service(writer, device):
     slot = writer.start()
     arm = slot["arm"]
     origin = writer.origin + writer.start_ns
-    binding = {"service": token, "claim_sha256": writer.claim, "journal_start": writer.head}
-    dispatch = io._write_new(writer.root.parent, f"{writer.index:03}.dispatch", binding)
-    reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
-                                  "dispatch_sha256": dispatch, "index": writer.index,
-                                  "namespace": writer.root.parent.name,
-                                  **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
-                                  "properties_sha256": digest(_properties(arm))})
     proc = None
+    launching = False
     try:
+        binding = {"service": token, "claim_sha256": writer.claim, "journal_start": writer.head}
+        dispatch = io._write_new(writer.root.parent, f"{writer.index:03}.dispatch", binding)
+        reservation_hash = io._write_new(root, "start", {"unit": unit, "case": arm, "device": device,
+                                      "dispatch_sha256": dispatch, "index": writer.index,
+                                      "namespace": writer.root.parent.name,
+                                      **guard.reservation(origin, TIMEOUT_MS[arm]), "journal_start": writer.head,
+                                      "properties_sha256": digest(_properties(arm))})
         start, saved = journal._read(root, "start")
         if saved != reservation_hash:
             raise ValueError("reservation drift")
@@ -593,12 +604,20 @@ def _service(writer, device):
         if writer.monitor:
             writer.monitor.check()
             writer.monitor.bind(unit)
+        launching = True
         proc = _launch(root, arm, unit, device)
         metrics = _observe(root, unit, arm, proc, origin, reservation_hash=reservation_hash, writer=writer, device=device)
     except BaseException:
         released = _stop_and_check(root, unit, proc, device, _cleanup_limit(origin, arm), writer.manifest["device_uuid"])
+        status = ("NOT_LAUNCHED" if not launching else
+                  "FAILED" if released else "UNKNOWN_RELEASE")
         failure = io._write_new(root, "blocked", {"release_observed": released,
-                                "elapsed_ms": host._elapsed_ms(origin), "unit": unit})
+                                "elapsed_ms": host._elapsed_ms(origin), "unit": unit,
+                                "status": status, "journal_start": binding["journal_start"]})
+        if writer.phase == "STARTED":
+            io._write_new(writer.root.parent, f"{writer.index:03}.interrupted",
+                          dict(status=status, failure_sha256=failure, service=token,
+                               journal_start=binding["journal_start"]))
         if writer.phase in ("RUNNING", "EXITED"):
             writer.finish("FAILED" if released else "UNKNOWN_RELEASE",
                           release=failure if released else None)
@@ -759,11 +778,11 @@ def _session(device, *, study=False, terminal_pair=False):
             if monitor:
                 detached = dict(session=token, occupied_ms=occupied, analysis_authorized=False,
                                 terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
-                io._write_new(ROOT, token + ".return", detached)
+                observation = _publish_return(root, detached, manifest, metrics, receipt, origin)
+                occupied = observation["occupied_ms"]
                 if study:
-                    return detached
-                _verify_terminal(root, detached, manifest, metrics, receipt)
-                report["detached"] = detached
+                    return observation
+                report["detached"] = observation
         except BaseException:
             observed = host._elapsed_ms(origin)
             io._write_new(root, "deviation", {
@@ -773,6 +792,32 @@ def _session(device, *, study=False, terminal_pair=False):
                 "claim_sha256": commitment})
             raise
         return {**report, "occupied_ms": occupied}
+
+
+def _publish_return(root, detached, manifest, metrics, receipt, origin):
+    """Only the live caller can retain the post-sync observation."""
+    import secrets
+    # A crash leaves the commitment but no reusable completion witness.
+    witness = secrets.token_hex(32)
+    detached = dict(detached, witness_sha256=digest(witness))
+    checksum = io._write_new(root.parent, root.name + ".return", detached)
+    _verify_terminal(root, detached, manifest, metrics, receipt)
+    elapsed = host._elapsed_ms(origin)
+    if not detached["occupied_ms"] <= elapsed <= journal.LIMIT_MS:
+        raise TimeoutError("late return or verification")
+    return dict(return_sha256=checksum, witness=witness, occupied_ms=elapsed, analysis_authorized=False)
+
+
+def _observed_return(root, observation):
+    detached, checksum = journal._read(root.parent, root.name + ".return")
+    elapsed = observation.get("occupied_ms")
+    if (type(elapsed) is not int or not detached["occupied_ms"] <= elapsed <= journal.LIMIT_MS
+            or type(observation.get("witness")) is not str
+            or digest(observation["witness"]) != detached.get("witness_sha256")
+            or observation.get("return_sha256") != checksum
+            or observation.get("analysis_authorized") is not False):
+        raise ValueError("missing post-sync observation")
+    return detached
 
 
 def _verify_terminal(root, detached, manifest, metrics, receipt):
@@ -893,6 +938,7 @@ def _analyze_closed_study(detached):
         with journal._existing(directory):
             receipt, _ = journal._read(root, "receipt")
             metrics = [journal._read(root, f"{i:03}.metrics")[0] for i in range(len(slots))]
+            detached = _observed_return(root, detached)
             commitment = _verify_terminal(root, detached, manifest, metrics, receipt)
             records, _ = journal._read_control(directory, receipt, slots, manifest)
             claim, _ = journal._read(root, "claim")
@@ -929,7 +975,7 @@ def interruption_inventory(device, *, study=False):
                    if f.name not in {"manifest", "session.lock", "close"}):
                 return blocked
             if any(f.stem not in prefixes for f in root.iterdir()
-                   if f.suffix in {".dispatch", ".metrics"}):
+                   if f.suffix in {".dispatch", ".metrics", ".interrupted"}):
                 return blocked
             if (directory / "close").exists():
                 close, _ = journal._read(directory, "close")
@@ -944,6 +990,19 @@ def interruption_inventory(device, *, study=False):
                 if (root / f"{i:03}.dispatch").exists():
                     link, _ = journal._read(root, f"{i:03}.dispatch")
                     if link["claim_sha256"] != commitment or link["journal_start"] != head:
+                        return blocked
+                if (root / f"{i:03}.interrupted").exists():
+                    interruption, _ = journal._read(root, f"{i:03}.interrupted")
+                    token = interruption["service"]
+                    if (type(token) is not str or uuid.UUID(token).hex != token
+                            or i != len(starts)-1 or interruption["journal_start"] != head):
+                        return blocked
+                    failure, checksum = journal._read(ROOT / token, "blocked")
+                    if (checksum != interruption["failure_sha256"] or failure["journal_start"] != head
+                            or failure["unit"] != "synaploom-generated-" + token + ".service"
+                            or failure["status"] != interruption["status"]
+                            or failure["status"] not in ("FAILED", "NOT_LAUNCHED", "UNKNOWN_RELEASE")
+                            or ((root / f"{i:03}.dispatch").exists() and link["service"] != token)):
                         return blocked
             return dict(blocked, started=len(starts), not_started=len(slots)-len(starts))
         except (OSError, KeyError, TypeError, ValueError):

@@ -671,3 +671,7 @@ Base main 23e8c29 (#107). [Failure and runtime investigation](docs/research/m13b
 [Role-bound generated pair](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) passed at aa79d4c (#108). Both pair namespaces consumed permanently. Engineering 2179/7200 s, 5021 s left. Science 0/108000 s. D4 HOLD. No scientific draw, freeze or execution. The transaction fixture binds 360 supplied ordinal positions to a protocol and population, persists the complete ordered registry and requires a detached closure digest. No entropy provider. Next reconcile final host, adapted row and source pins and verify study-scale closure before D4 review. Keep pre-draw commitment and post-draw external registry commitment separate.
 
 The study adapter now checks the adapted-row witness from the restricted 23e8c29 admission before claim. The host inventory includes the transaction script. Neither change enables study dispatch.
+
+### 2026-12-31 · D4 failure accounting review
+
+[Review and changes](docs/research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). Preserve every consumed namespace. CPU only. Engineering 2179/7200 s. Science zero. Next verify the revised private caller handoff and admission binding. The generated pair predates these changes. No registry draw or launch.
