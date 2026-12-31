@@ -679,3 +679,18 @@ The study adapter now checks the adapted-row witness from the restricted 23e8c29
 ### 2026-12-31 · A04 admission and bounded resource decision
 
 Base c4b34a5 (#111) passed main CI 52908158332 and 1053 local tests with 29 skips. [D4 decision](docs/research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md) takes effect on successful integration of the private admission revision. Revised replay leaves 1464.280 s at 150 percent and blocks after 643 starts at 170 percent. The CPU-only rehearsal passed. Engineering remains 2179/7200 s. Science 0/108000 s. H1a benefit remains unestablished. Next complete the authenticated release mechanism and pre-draw protocol, sampler and final pin review. The provider rejects before I/O. No scientific registry, freeze, sampling, claim or protected analysis.
+
+### 2026-12-31 · A04 candidate inputs and resumed development
+
+[PR #112](https://github.com/ehsanrs2/synaploom/pull/112) merged at
+01344e6 following successful PR CI. The bounded internal D4 resource
+decision is in effect. A04 freeze and A05 launch remain closed.
+The candidate reconstructs the reviewed V2 population, checks host and
+data reports against executable inputs, and rehearses a durable registry
+with supplied deterministic ranks. Internal review identified the need
+for a separately authenticated draw release and a sole production custody
+path. The candidate has no OS entropy or production entry point.
+Engineering GPU 2179/7200 s. Science GPU 0/108000 s.
+Next verify the final revision against fresh admission evidence, bind the
+reviewed reporting contract and authenticate the pre-draw commitment and
+separate draw and launch releases. No scientific draw has occurred.
