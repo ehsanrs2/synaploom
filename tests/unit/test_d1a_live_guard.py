@@ -13,7 +13,7 @@ import pytest
 pytestmark = pytest.mark.skipif(os.getenv("D1A_LIVE_CPU") != "1", reason="requires user systemd")
 
 
-@pytest.mark.parametrize("loss", ["before", "after", "deadline"])
+@pytest.mark.parametrize("loss", ["before", "after", "deadline", "abort"])
 def test_generated_guard(tmp_path, loss):
     script = Path(__file__).resolve().parents[2] / "experiments/scripts/m13b_d1a_watchdog.py"
     root = tmp_path / uuid.uuid4().hex
@@ -44,6 +44,8 @@ def test_generated_guard(tmp_path, loss):
             child = Path("/proc") / str(int(alive.read_text()))
             group = (child / "cgroup").read_text().strip().removeprefix("0::")
             assert group.endswith("/" + unit)
+            if loss == "abort":
+                (root / "abort").touch()
             if loss == "after":
                 owner.kill()
                 owner.wait(timeout=1)

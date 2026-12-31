@@ -165,7 +165,7 @@ def test_unknown_release_blocks_second_service(probe, simulated, monkeypatch):
     assert not (session / "journal" / "000.private").exists()
 
 
-def test_manager_timeout_still_checks_process_release(probe, simulated, monkeypatch):
+def test_abort_timeout_still_checks_process_release(probe, simulated, monkeypatch):
     root, events = simulated
     checks = []
 
@@ -176,7 +176,7 @@ def test_manager_timeout_still_checks_process_release(probe, simulated, monkeypa
         checks.append("checked")
         return (False, False, False) if len(checks) == 1 else (True, True, True)
 
-    monkeypatch.setattr(probe.subprocess, "run", timeout)
+    monkeypatch.setattr(probe, "_request_abort", timeout)
     monkeypatch.setattr(probe.host, "_wait_release", verify)
     with pytest.raises(RuntimeError, match="blocked"):
         probe.session("cpu")
@@ -253,8 +253,9 @@ def test_cleanup_waits_share_boottime_cutoff(probe, monkeypatch, tmp_path):
         waits.append(timeout)
         now += round(timeout * 1e9)
 
-    def manager(*args, **kwargs):
-        advance(kwargs["timeout"])
+    def manager(directory, unit, deadline):
+        advance(probe._remaining(deadline, 3))
+        return True
 
     def release(*args):
         advance(2)
@@ -264,7 +265,7 @@ def test_cleanup_waits_share_boottime_cutoff(probe, monkeypatch, tmp_path):
         advance(timeout)
         return set()
 
-    monkeypatch.setattr(probe.subprocess, "run", manager)
+    monkeypatch.setattr(probe, "_request_abort", manager)
     monkeypatch.setattr(probe.host, "_wait_release", release)
     monkeypatch.setattr(probe, "_gpu_pids", device)
     probe.io._write_new(tmp_path, "observed", {"group": "test", "identities": []})
@@ -618,3 +619,78 @@ def test_study_scale_terminal_replay(probe, tmp_path):
     write(tmp_path, "replay.return", detached)
     assert probe._verify_terminal(root, detached, manifest, metrics, receipt) == claim
     print(count, stamp, time.monotonic()-start)
+
+
+@pytest.mark.parametrize("fail_at", ["000.dispatch", "start", "launch"])
+def test_before_running_failure_preserves_attempt(probe, simulated, monkeypatch, fail_at):
+    root, events = simulated
+    original = probe.io._write_new
+
+    def inject(directory, name, value):
+        if name == fail_at:
+            raise OSError("interruption")
+        return original(directory, name, value)
+
+    def launch(*args):
+        assert fail_at == "launch"
+        raise OSError("launch outcome unknown")
+
+    monkeypatch.setattr(probe.io, "_write_new", inject)
+    monkeypatch.setattr(probe, "_launch", launch)
+    monkeypatch.setattr(probe, "_request_abort", lambda *a: pytest.fail("unowned stop"))
+    with pytest.raises(RuntimeError, match="blocked"):
+        probe.session("cpu")
+    session = root / probe._namespace("cpu")
+    result, _ = probe.journal._read(session, "000.interrupted")
+    assert result["status"] == ("UNKNOWN_RELEASE" if fail_at == "launch" else "NOT_LAUNCHED")
+    assert result["journal_start"] == probe.journal._read(session / "journal", "000.start")[1]
+    assert result["failure_sha256"] == probe.journal._read(root / result["service"], "blocked")[1]
+    assert "001.start" not in events and "verified" not in events
+
+
+    assert probe.interruption_inventory("cpu")["started"] == 1
+    (session / "journal/000.start").unlink()
+    assert "started" not in probe.interruption_inventory("cpu")
+
+
+def test_cleanup_never_stops_a_unit_by_name(probe, tmp_path, monkeypatch):
+    root = tmp_path / ("1"*32)
+    root.mkdir()
+    unit = "synaploom-generated-" + root.name + ".service"
+    head = probe.io._write_new(root, "start", dict(unit=unit, case=probe.ARMS[0]))
+    monkeypatch.setattr(probe.subprocess, "run", lambda *a, **kw: pytest.fail("manager stop"))
+    limit = probe.host._boottime_ns()+10**9
+    assert not probe._request_abort(root, "other", limit)
+    assert not (root / "abort").exists()
+    assert probe._request_abort(root, unit, limit)
+    assert probe.journal._read(root, "abort")[0] == {"reservation_sha256": head}
+
+
+@pytest.mark.parametrize("elapsed", [8, 108000001])
+def test_final_sync_accounting(probe, tmp_path, monkeypatch, elapsed):
+    root = tmp_path / "fixture"
+    root.mkdir()
+    before = dict(session=root.name, occupied_ms=7, analysis_authorized=False)
+    order = []
+
+    def verify(*args):
+        assert (tmp_path / "fixture.return").exists()
+        order.append("verified")
+
+    def clock(origin):
+        assert order == ["verified"]
+        return elapsed
+
+    monkeypatch.setattr(probe, "_verify_terminal", verify)
+    monkeypatch.setattr(probe.host, "_elapsed_ms", clock)
+    if elapsed > probe.journal.LIMIT_MS:
+        with pytest.raises(TimeoutError, match="late return"):
+            probe._publish_return(root, before, {}, [], {}, 0)
+    else:
+        observation = probe._publish_return(root, before, {}, [], {}, 0)
+        assert probe._observed_return(root, observation)["occupied_ms"] == 7
+        with pytest.raises(ValueError):
+            probe._observed_return(root, dict(observation, witness="0"*64))
+        assert observation["occupied_ms"] == elapsed
+    with pytest.raises(ValueError, match="post-sync"):
+        probe._observed_return(root, before)

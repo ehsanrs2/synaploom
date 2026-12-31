@@ -59,3 +59,27 @@ A local 720-slot disk rehearsal used simulated services, generated full 255-even
 **2026-12-31 HOLD.** Generated terminal admission failed before GO. Require role-specific runtime and detached receipt qualification with active display. See [failure record](D1A_RTX3060_ENGINEERING_V1.md).
 
 **2026-12-31 update after display reactivation.** [Role-bound pair](D1A_RTX3060_ENGINEERING_V1.md) passed including release and terminal receipt. Updated 150 percent scenario leaves 3084.280 s. D4 HOLD pending final host and production admission binding, closure margins at study scale and review. The engineering rank transaction takes supplied ranks only. It cannot grant sampling or execution.
+
+### Internal review of f4b7e0a
+
+The earlier generated pass did not cover receipt-write latency, failed START
+publication paths or unit-name collisions. The revised supervisor asks only
+the dedicated watchdog to cancel through a one-use local marker. The guard
+owns the pre-opened group kill descriptor. A missing observation never proves
+release. A live failure after a durable START but before RUNNING records the
+service token and reservation disposition. Missing or damaged attempt evidence
+withholds the full unresolved budget and disables retry.
+
+A final record contains a commitment to a fresh completion witness unrelated
+to study randomness. The live supervisor returns the witness only after the
+last fsync, control replay and BOOTTIME check. The trusted caller must retain
+that observation independently for analysis. A directory alone cannot supply
+it after a crash. This does not secure the host against an administrator or
+authenticate a dishonest caller. No extra result write is allowed inside the
+occupied interval after the final clock sample.
+
+D4 remains on hold until the revised custody path is qualified, including a
+live caller retaining the final observation, and production admission is
+reviewed. No scientific credentials, entropy provider or registry are supplied.
+
+Local validation with D1A_LIVE_CPU=1 and D1A_FULL_DISPATCH_CPU=1 passed all 78 tests across the generated supervisor and live watchdog suites, including private cancellation and both scale fixtures. No GPU used.

@@ -178,3 +178,4 @@ Decision and reason / bounded claim / next ID or named blocker:
 - [ ] [Revised D4 gates](research/m13b_external_baselines/D1A_D4_ACCEPTANCE.md). Qualify the final receipt and release path, host and data pins and final changes. Never reuse consumed engineering claims. Scientific claim and draw remain untouched.
 - [x] Add explicit detached terminal replay before private paired analysis and include both launcher files plus adapted witness digest in candidate admission.
 - [ ] Verify on the final host under the same runtime and review the detached admission provider before any freeze. Keep engineering and real study claims separate.
+- [x] Bind private cancellation, interrupted START evidence and post-fsync completion witness. Keep the study disabled pending final handoff qualification.

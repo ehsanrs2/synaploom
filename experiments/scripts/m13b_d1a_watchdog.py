@@ -60,12 +60,13 @@ def guard(root, case):
         script = Path(__file__).with_name("m13b_d1a_generated_cuda.py")
         command = [sys.executable, "-I", str(script), "--worker", case, token]
     admit(record)
-    if select.select([owner], [], [], 0)[0]:
+    abort = root / "abort"
+    if abort.exists() or select.select([owner], [], [], 0)[0]:
         raise RuntimeError("owner exited")
     child = subprocess.Popen(command)
     while child.poll() is None:
         left = (record["deadline"] - now()) / 1e9
-        if left <= 0 or select.select([owner], [], [], min(.02, left))[0]:
+        if left <= 0 or abort.exists() or select.select([owner], [], [], min(.02, left))[0]:
             os.write(kill, b"1")
             raise RuntimeError("group termination returned")
     return child.returncode
