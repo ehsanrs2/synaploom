@@ -95,6 +95,26 @@ def _device_uuid(device, timeout=3):
 STUDY = "d1a-o0-study-v1"
 
 
+QUALIFICATION = "terminal-pair-v1"
+
+
+def _runtime_pins():
+    from synaploom.research.m13b_d1a_runtime import runtime, import_paths
+    import_paths(path.source_inventory())
+    values = runtime()
+    # Visibility and deterministic execution are verified separately in the worker.
+    for name in ("cuda_visibility_disabled", "cuda_initialized", "deterministic_algorithms",
+                 "deterministic_warn_only", "cpu_threads"):
+        values.pop(name)
+    driver = subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=driver_version",
+                                     "--format=csv,noheader"], timeout=2, text=True).strip()
+    if not driver or not values["torch_cuda_build"]:
+        raise ValueError("missing CUDA runtime")
+    return dict(runtime_sha256=digest(values), driver=driver,
+                lock_sha256=host._sha((SCRIPT.parents[2] / "uv.lock").read_bytes()),
+                torch=values["torch"], cuda=values["torch_cuda_build"])
+
+
 def _study_plan():
     # The detached final admission must be provided by the frozen supervisor.
     # No CLI switch, environment variable or writable manifest can grant it.
@@ -110,7 +130,8 @@ def _bind_study(frozen):
                                    expected_registry_sha256=frozen["registry_sha256"])
     pins = frozen["pins"]
     validate_pins(pins)
-    if (frozen["device_uuid"] != _device_uuid("cuda:0")
+    if (frozen["runtime"] != _runtime_pins()
+            or frozen["device_uuid"] != _device_uuid("cuda:0")
             or frozen["launcher_sha256"] != host._sha(SCRIPT.read_bytes())
             or frozen["guard_sha256"] != host._sha(GUARD.read_bytes())
             or pins["source_inventory_sha256"] != path._digest(path.source_inventory())
@@ -120,7 +141,7 @@ def _bind_study(frozen):
             or frozen["cleanup_commit_margin_ms"] != MARGIN_MS
             or frozen["close_reserve_ms"] != journal.GENERATED_CLOSE_MS):
         raise ValueError("frozen study identity mismatch")
-    return slots, dict(kind=STUDY, device="cuda:0", pins=pins,
+    return slots, dict(kind=STUDY, device="cuda:0", pins=pins, runtime=frozen["runtime"],
                        slots_sha256=digest(slots), registry_sha256=frozen["registry_sha256"],
                        admission_sha256=digest(frozen), slot_hashes=[digest(x) for x in slots],
                        **{k: frozen[k] for k in ("device_uuid", "launcher_sha256", "guard_sha256",
@@ -131,7 +152,8 @@ def _check_dispatch(root, start):
     device = start["device"]
     namespace = start["namespace"]
     frozen = _study_plan() if namespace == STUDY else None
-    if namespace != (STUDY if frozen else _namespace(device)):
+    if namespace != (STUDY if frozen else _namespace(device)) and not (
+            namespace == QUALIFICATION and device == "cuda:0"):
         raise ValueError("unknown custody namespace")
     session = ROOT / namespace
     claim, commitment = journal._read(session, "claim")
@@ -139,7 +161,8 @@ def _check_dispatch(root, start):
     index = start["index"]
     slot, head = journal._read(session / "journal", f"{index:03}.start")
     dispatch, binding = journal._read(session, f"{index:03}.dispatch")
-    if (manifest["pins"]["source_inventory_sha256"] != path._digest(path.source_inventory())
+    if ((namespace == QUALIFICATION and manifest["kind"] != QUALIFICATION)
+            or manifest["pins"]["source_inventory_sha256"] != path._digest(path.source_inventory())
             or dispatch != {"service": root.name, "claim_sha256": commitment, "journal_start": head}
             or binding != start["dispatch_sha256"] or start["journal_start"] != head
             or claim["boot"] != start["boot"] or claim["manifest_sha256"] != digest(manifest)
@@ -203,6 +226,12 @@ def _worker(root, case, child=False):
         torch.use_deterministic_algorithms(True)
     else:
         _allocate()
+    if start.get("namespace") in (STUDY, QUALIFICATION):
+        if (bound[1]["runtime"] != _runtime_pins() or not torch.are_deterministic_algorithms_enabled()
+                or torch.is_deterministic_algorithms_warn_only_enabled()
+                or torch.get_num_threads() != 4
+                or os.getenv("CUBLAS_WORKSPACE_CONFIG") != ":4096:8"):
+            raise RuntimeError("worker runtime mismatch")
     if child:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         io._write_new(root, "child", {"pid": os.getpid()})
@@ -356,6 +385,11 @@ def _observe(root, unit, case, proc, origin, *, reservation_hash, writer=None, d
     ready_ms = host._elapsed_ms(origin)
     if journal._read(root, "start")[1] != reservation_hash:
         raise ValueError("reservation changed before admission")
+    if monitor and "runtime" in writer.manifest:
+        ready, _ = journal._read(root, "ready")
+        pins = writer.manifest["runtime"]
+        if ready != dict(pid=identities[0]["pid"], torch=pins["torch"], cuda=pins["cuda"]):
+            raise RuntimeError("unexpected worker build")
     invocation = state.get("InvocationID")
     if not invocation or uuid.UUID(invocation).hex != invocation:
         raise ValueError("unknown unit invocation")
@@ -565,7 +599,7 @@ def _check_session(root, writer, receipt, metrics, *, collect=False):
         raise ValueError("invalid engineering closure")
     claim, commitment = journal._read(root.parent, "claim")
     if (commitment != writer.claim or claim["manifest_sha256"] != digest(writer.manifest)
-            or claim["origin_ns"] != writer.origin or claim["boot"] != guard.boot()):
+            or claim["origin_ns"] != writer.origin or (not collect and claim["boot"] != guard.boot())):
         raise ValueError("invalid session claim")
     if writer.manifest["kind"] == STUDY:
         admission = journal.contract.run_supervised_science()
@@ -620,7 +654,9 @@ def _check_session(root, writer, receipt, metrics, *, collect=False):
     return results if collect else None
 
 
-def _session(device, *, study=False):
+def _session(device, *, study=False, terminal_pair=False):
+    if terminal_pair and (study or device != "cuda:0"):
+        raise ValueError("generated CUDA pair only")
     origin = host._boottime_ns()
     bound_study = _study_plan() if study else None
     if study and device != "cuda:0":
@@ -632,6 +668,11 @@ def _session(device, *, study=False):
     with io._lock(ROOT):
         slots, manifest = bound_study if study else _session_plan(device)
         token = STUDY if study else _namespace(device)
+        if terminal_pair:
+            token = QUALIFICATION
+            slots = slots[:2]
+            manifest.update(kind=token, runtime=_runtime_pins(), registry_sha256=digest(slots),
+                            slot_hashes=[digest(slot) for slot in slots])
         root, commitment = journal._claim_once(ROOT, token, origin, manifest)
         monitor = None
         try:
@@ -695,9 +736,14 @@ def _session(device, *, study=False):
                 "retry_allowed": False, "analysis_authorized": False,
                 "claim_sha256": commitment})
             raise
-        if study:
-            return dict(session=STUDY, occupied_ms=occupied, analysis_authorized=False,
-                        terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
+        if monitor:
+            detached = dict(session=token, occupied_ms=occupied, analysis_authorized=False,
+                            terminal_sha256=journal._read(ROOT, token + ".terminal")[1])
+            io._write_new(ROOT, token + ".return", detached)
+            if study:
+                return detached
+            _verify_terminal(root, detached, manifest, metrics, receipt)
+            report["detached"] = detached
         return {**report, "occupied_ms": occupied}
 
 
@@ -731,13 +777,20 @@ def _verify_terminal(root, detached, manifest, metrics, receipt):
             or times != sorted(times) or times[-1] > journal.LIMIT_MS):
         raise ValueError("invalid terminal time")
     owners = {}
+    windows = {}
     for service in metrics:
         token = service["service"]
         if uuid.UUID(token).hex != token:
             raise ValueError("invalid service")
         observed, _ = journal._read(root.parent / token, "observed")
         owner, = observed["identities"]
-        owners["synaploom-generated-" + token + ".service"] = owner["pid"]
+        name = "synaploom-generated-" + token + ".service"
+        owners[name] = owner["pid"]
+        start, _ = journal._read(root.parent / token, "start")
+        origin = start["origin"]
+        windows[name] = (origin, origin + (observed["elapsed_ms"] - 1) * 1_000_000,
+                         origin + service["worker_end_ms"] * 1_000_000,
+                         origin + service["release_ms"] * 1_000_000)
     if len(owners) != len(metrics):
         raise ValueError("duplicate service")
     telemetry = root / "telemetry"
@@ -749,6 +802,9 @@ def _verify_terminal(root, detached, manifest, metrics, receipt):
         stream.seek(0)
         base = None
         seen = set()
+        sequence = []
+        previous = None
+        last_compute = {}
         busy = count = 0
         stamp = claim["origin_ns"]
         for line in stream:
@@ -756,6 +812,24 @@ def _verify_terminal(root, detached, manifest, metrics, receipt):
             unit = row["unit"]
             if unit is not None and unit not in owners:
                 raise ValueError("unknown service")
+            if unit is not None:
+                start, ready, exit_by, released = windows[unit]
+                if not start <= row["boottime_ns"] <= released:
+                    raise ValueError("service telemetry out of window")
+                if row["compute"]:
+                    last_compute[unit] = row["boottime_ns"]
+            if unit != previous:
+                if previous is not None:
+                    _, ready, exit_by, released = windows[previous]
+                    last = last_compute.get(previous, -1)
+                    if (not ready <= last <= exit_by or exit_by - last > 3_000_000_000
+                            or row["boottime_ns"] > released):
+                        raise ValueError("unobserved exit or release")
+                if unit is not None:
+                    if previous is not None:
+                        raise ValueError("missing service release interval")
+                    sequence.append(unit)
+                previous = unit
             allowed = {owners[unit]} if unit else set()
             busy = busy + 1 if not unit and row["util"] > 40 else 0
             gap = row["boottime_ns"] - stamp
@@ -770,7 +844,7 @@ def _verify_terminal(root, detached, manifest, metrics, receipt):
                 seen.add(unit)
             count += 1
         if (count != tail["samples"] or not count or unit is not None
-                or seen != set(owners)
+                or seen != set(owners) or sequence != list(owners)
                 or not 0 <= times[2]*1_000_000 + claim["origin_ns"] - stamp <= 3_000_000_000):
             raise ValueError("incomplete monitor coverage")
     return commitment
@@ -857,12 +931,15 @@ def session(device):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_mutually_exclusive_group(required=True)
+    commands.add_argument("--confirm-terminal-pair", action="store_true")
     commands.add_argument("--confirm-generated-gpu", choices=CASES)
     commands.add_argument("--confirm-generated-session", choices=("cpu", "cuda:0"))
     for flag in ("--worker", "--child"):
         commands.add_argument(flag, nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.confirm_generated_session:
+    if args.confirm_terminal_pair:
+        print(_session("cuda:0", terminal_pair=True))
+    elif args.confirm_generated_session:
         print(session(args.confirm_generated_session))
     elif args.confirm_generated_gpu:
         print(probe(args.confirm_generated_gpu))

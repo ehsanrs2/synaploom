@@ -452,7 +452,8 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
     population = prospective_population([13])
     registry = probe.journal.contract.registry_candidate([1000000, 1000001]*180, population)
     monkeypatch.setattr(probe, "_device_uuid", lambda device: "mock")
-    frozen = dict(registry=registry, population=population, registry_sha256=probe.digest(registry),
+    monkeypatch.setattr(probe, "_runtime_pins", lambda: {"driver":"mock"})
+    frozen = dict(runtime=probe._runtime_pins(), registry=registry, population=population, registry_sha256=probe.digest(registry),
                   device_uuid="mock", guard_sha256=probe.host._sha(probe.GUARD.read_bytes()),
                   launcher_sha256=probe.host._sha(probe.SCRIPT.read_bytes()),
                   cleanup_commit_margin_ms=10000, close_reserve_ms=10000,
@@ -479,7 +480,7 @@ def test_study_analysis_hold_before_io(probe, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("damage", ["none", "truncate", "missing", "deviation", "late",
-                                    "foreign", "gap", "bad_hash", "wrong_uuid", "no_worker"])
+                                    "foreign", "gap", "bad_hash", "wrong_uuid", "no_worker", "late_release"])
 def test_detached_control_replay(probe, tmp_path, damage):
     import json
     from hashlib import sha256
@@ -489,11 +490,12 @@ def test_detached_control_replay(probe, tmp_path, damage):
     token = "b" * 32
     service = tmp_path / token
     service.mkdir()
-    write(service, "observed", {"identities": [{"pid": 42, "start_ticks": 1}]})
+    write(service, "start", {"origin": 0})
+    write(service, "observed", {"elapsed_ms": 2, "identities": [{"pid": 42, "start_ticks": 1}]})
     unit = "synaploom-generated-" + token + ".service"
     manifest = dict(device_uuid="device", slot_hashes=["slot"])
     claim = write(root, "claim", dict(origin_ns=0, manifest_sha256=probe.digest(manifest)))
-    metrics = [dict(service=token)]
+    metrics = [dict(service=token, worker_end_ms=2, release_ms=3)]
     receipt = dict(close_ms=3, status="COMPLETE", not_started=0)
     verified = write(root, "verified", dict(receipt_sha256=probe.digest(receipt),
                      claim_sha256=claim, metrics_sha256=probe.digest(metrics), service_count=1))
@@ -502,6 +504,8 @@ def test_detached_control_replay(probe, tmp_path, damage):
     rows = [dict(unit=u, graphics={"1/2":100}, uuid="device", util=12, temp=50, free=9000,
                  boottime_ns=i*1000000, offset_ns=2, gap_ns=1000000, fault=None,
                  compute=[42] if u else []) for i, u in enumerate((None, unit, None), 1)]
+    if damage == "late_release":
+        rows[2].update(boottime_ns=4000000, gap_ns=2000000)
     if damage == "foreign":
         rows[1]["compute"] = [55]
     if damage == "gap":
