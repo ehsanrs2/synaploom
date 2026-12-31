@@ -948,6 +948,17 @@ def _analyze_closed_study(detached):
             return journal._paired_report(slots, payloads)
 
 
+def _private_study_and_analysis():
+    """One trusted process retains the completion witness. No CLI or logging."""
+    try:
+        observation = _session("cuda:0", study=True)
+        return _analyze_closed_study(observation)
+    except Exception:
+        pass
+    # Do not expose private exception chains or recreate a lost witness.
+    raise RuntimeError("SCIENCE_GPU_NO_GO: private handoff blocked")
+
+
 def interruption_inventory(device, *, study=False):
     """Read only control records. Never reopen a consumed namespace or infer release."""
     root = ROOT / (STUDY if study else _namespace(device))

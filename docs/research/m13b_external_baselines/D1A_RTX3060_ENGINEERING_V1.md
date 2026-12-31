@@ -300,3 +300,32 @@ used 720 generated service windows, 143281 telemetry rows and a simulated
 on the owner CPU. The 11.96 s pytest invocation includes constructing the
 fixture. This complements the earlier 1.363 s journal check. Neither measures
 a combined worst case, service shutdown or sustained device occupancy.
+
+## 2026-12-31 · Incremental production cost review
+
+On c4b34a5 the restricted CPU collector confirmed both row layouts, the
+feature and mask pins and a four-thread cu126 installation matching the
+role-bound session. No protected score was accessed. The subsequent admission
+adapter uses the same installation. In six CUDA-hidden CPU measurements,
+verify_admission followed by _bind_study took 146.3–174.8 ms. This includes
+checking the proposed V2 population and reconstructing the 720-slot registry
+from a repeated fixed endpoint rank in disposable storage, source, device UUID,
+launcher, guard and full runtime comparison. The observed worker-visible
+inventory differs as documented above. CPU timings cannot bound driver latency.
+
+Three fresh four-thread interpreter measurements from restricted snapshot
+read through _bind_fullwidth_bundle, adapted digest and fullwidth_model_candidate
+took 648.0, 558.8 and 564.3 ms. No optimizer, prediction or score. Each worker
+already incurs process startup and one role check in the generated trace.
+Allow an additional 250 ms per full admission at supervisor dispatch, worker
+before allocation and worker after GO, plus 750 ms for snapshot and identity.
+This 1500 ms allowance per slot is a sensitivity assumption. One-off setup
+and final verification still use their separate reserves.
+
+Add 1500 ms to both components of each prior stress_table input. For
+(133503,135209) and (60348,62042) the 100/125/150 percent scenarios consume
+71030.360/88783.400/106535.720 s across 720 starts. At 150 percent the slack
+is 1464.280 s. At 170 percent admission blocks after 643 starts. Timeouts
+in slots 718 and 719 at 150 percent yield invalid studies at 106369.843 and
+106642.906 s. No additional GPU time charged. The 150 percent scenario
+does not guarantee completion or estimate a probability.

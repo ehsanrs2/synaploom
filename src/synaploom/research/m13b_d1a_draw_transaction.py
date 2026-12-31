@@ -57,3 +57,36 @@ def verify_transaction(parent, population, *, population_sha256, protocol_sha256
                                       registry_sha256=digest(registry))):
         raise ValueError("registry closure mismatch")
     return registry
+
+
+NUMERIC_DESIGN_SHA256 = "fcaa2393bb99ce9a72b4e64958f10379b4374961bf16ed7bda6bedc09ba6a5de"
+
+
+def verify_admission(parent, commitments):
+    """Join separately committed protocol, population and ordered transaction."""
+    keys = {"protocol_sha256", "population_sha256", "closure_sha256", "registry_sha256"}
+    if (type(commitments) is not dict or set(commitments) != keys
+            or not all(contract._sha(value) for value in commitments.values())):
+        raise ValueError("missing external commitment")
+    journal._private(parent)
+    if parent.resolve() != parent:
+        raise ValueError("aliased custody path")
+    protocol, checksum = journal._read(parent, "protocol")
+    if checksum != commitments["protocol_sha256"]:
+        raise ValueError("changed protocol")
+    population, _ = journal._read(parent, "population")
+    if set(protocol) != {"population_sha256", "design_sha256", "execution"} or (
+            protocol["population_sha256"] != commitments["population_sha256"]
+            or protocol["design_sha256"] != NUMERIC_DESIGN_SHA256):
+        raise ValueError("unbound study design")
+    execution = protocol["execution"]
+    if type(execution) is not dict or set(execution) != {
+            "pins", "runtime", "device_uuid", "launcher_sha256", "guard_sha256",
+            "cleanup_commit_margin_ms", "close_reserve_ms"}:
+        raise ValueError("invalid execution fields")
+    registry = verify_transaction(parent, population, protocol_sha256=checksum,
+                                  population_sha256=commitments["population_sha256"],
+                                  closure_sha256=commitments["closure_sha256"])
+    if digest(registry) != commitments["registry_sha256"]:
+        raise ValueError("ordered registry mismatch")
+    return dict(execution, registry=registry, population=population, **commitments)

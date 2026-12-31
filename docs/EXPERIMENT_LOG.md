@@ -616,3 +616,7 @@ The 486 generated telemetry rows from 318d090 passed replay against a synthetic 
 ## 2026-12-31 · B01 cached interference
 
 [Deterministic development probe](research/B01_CACHED_SIGNAL.md) with eight dependent rotations. Both minimum-score policies ended at .75 old within-head and .0625 old joint accuracy with matched incoming learning. No sampling inference or D1-A outcomes.
+
+## 2026-12-31 · D1-A private admission rehearsal
+
+Generated CPU-only 720-slot transaction verification and private handoff passed with 1.414 s closure through caller observation. The separate full-size telemetry test measured 0.636 s. [Production overhead sensitivity](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) includes restricted feature and identity checks. No scientific result or GPU expenditure.

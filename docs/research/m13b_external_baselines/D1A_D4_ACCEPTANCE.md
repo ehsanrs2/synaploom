@@ -83,3 +83,47 @@ live caller retaining the final observation, and production admission is
 reviewed. No scientific credentials, entropy provider or registry are supplied.
 
 Local validation with D1A_LIVE_CPU=1 and D1A_FULL_DISPATCH_CPU=1 passed all 78 tests across the generated supervisor and live watchdog suites, including private cancellation and both scale fixtures. No GPU used.
+
+## 2026-12-31 · Delegated internal resource decision
+
+**D4 accepted for the bounded owner-host model upon successful integration
+of this admission revision. A04 freeze and A05 launch remain closed.**
+Scope is the RTX 3060 installation and monitored display conditions in
+[D1A_OPERATIONAL_MODEL_V1.md](D1A_OPERATIONAL_MODEL_V1.md), unchanged O0,
+360 independent pairs, both endpoints, 300/120 s worker limits, 10 s cleanup
+per arm, 10 s final closure, and 108000 s total. No retries or incomplete
+inference. This is the delegated internal engineering decision under the
+owner's prospective operating-risk acceptance. No external certification.
+
+The earlier internal review found late return accounting, interruption
+attribution and cancellation issues. The follow-up review found those
+corrected on c4b34a5 and requested a private caller, detached admission
+verification and a revised timing calculation. In the new adapter the
+externally supplied protocol digest binds execution fields and the reviewed
+numerical design. Population, transaction closure and ordered registry
+digests are checked separately. The release authority still rejects before
+I/O. The only study path holds the completion witness in memory through
+explicit analysis and suppresses private exception chains. Losing it blocks
+analysis. The trusted operator must preserve the authorized final report.
+
+A disposable CPU rehearsal injected fixed ranks, a temporary engineering
+namespace, mock service/monitor and synthetic full count evidence. It ran
+the transaction verifier and private caller over 720 slots and reached both
+synthetic endpoints. Closure through caller handoff took 1.414 s. The separate
+143281-row post-sync control replay took 0.636 s. Even adding these overlapping
+components gives 2.050 s within 10 s on this host. This was a local diagnostic.
+No scientific claim, real draw or protected evaluation. The corrected
+watchdog passed live CPU cancellation and owner-loss checks. The last
+real-device pair predates these control changes.
+
+The [revised timing review](D1A_RTX3060_ENGINEERING_V1.md) supports feasibility
+with limited headroom at 150 percent. Stop at the first violation even if
+budget remains. The failure at 170 percent and the earlier failed generated
+START remain part of the evidence. Exceptional failures and unobserved
+interference between samples remain risks. Reopen D4 if final production
+changes materially affect timing, custody or the supported host.
+
+Before any draw commit the final executable and protocol, authenticate the
+external release mechanism independently of mutable local records, recheck
+the population and sampler and freeze reporting. Bind the actual ordered
+registry only after draw. The current closed release provider cannot launch.
