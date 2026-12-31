@@ -264,3 +264,39 @@ rejects an unknown role or configuration. The separate role-bound-pair-v1
 is reserved for checking these changes and durable return verification with
 generated inputs. Require active display, normal host admission and an unused
 namespace before starting. Never resume V1 or infer scientific acceptance.
+
+## 2026-12-31 · Role-bound generated pair at aa79d4c
+
+After display reactivation five baseline utilization observations ranged from
+15 to 33 percent. The corrected service on the same RTX 3060 used a distinct
+single-use role-bound-pair-v1 claim. No prior claim was reopened. Both
+generated services returned with process_tree_released true. Final compute
+inventory was empty. 243 samples, two identities, maximum gap 1.165 s, peak
+61 C, minimum free 11122 MiB, peak utilization 52 percent, no monitor fault.
+
+| Arm | READY ms | Worker end ms | Release ms | Through commit ms |
+|---|---:|---:|---:|---:|
+| Progressive | 2875 | 130440 | 130627 | 130652 |
+| Fixed | 2611 | 58750 | 58913 | 58942 |
+
+Detached observation 190664 ms. Terminal SHA-256
+`50d3b18279ca19ae1c5754210ea7a37eaa6922973bd4f5909c8a138ab96889aa`.
+Return verification succeeded with analysis disabled. Outer wall 192.01 s.
+Charge 193 s. Engineering cumulative 2179/7200 s. Science 0/108000 s.
+
+Residual 1070 ms stays below the earlier 1494 ms. Retain the earlier maximum
+worker ends and fixed tail. Raise the progressive tail to 212 ms. Replaying
+stress_table with (132003,133709) and (58848,60542) gives 69950.360,
+87433.400 and 104915.720 s at 100, 125 and 150 percent. At 170 percent
+admission stops after 653 starts. Forced timeouts at 718 and 719 at 150
+percent both invalidate the run. These scenarios cannot bound sustained
+slowdown, establish 720-service closure or validate scientific outcomes.
+
+### Synthetic terminal scale check
+
+With D1A_FULL_DISPATCH_CPU=1 the opt-in test_study_scale_terminal_replay
+used 720 generated service windows, 143281 telemetry rows and a simulated
+107460750 ms span. The verified index through detached replay took 0.648 s
+on the owner CPU. The 11.96 s pytest invocation includes constructing the
+fixture. This complements the earlier 1.363 s journal check. Neither measures
+a combined worst case, service shutdown or sustained device occupancy.

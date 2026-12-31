@@ -663,3 +663,7 @@ Independent revalidation now requires a detached observation after terminal fsyn
 ### 2026-12-31 · D4 HOLD after generated START failure
 
 Base main 23e8c29 (#107). [Failure and runtime investigation](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md). Preserve consumed terminal-pair-v1. Engineering 1986/7200 s, 5214 s left. Science 0/108000 s. The display became inactive. Next verify active display and runtime pins, then qualify role-bound-pair-v1 once on generated inputs. Require release and detached return verification. Reconcile [population V2](docs/research/m13b_external_baselines/D1A_SEED_SUPPLEMENT_V2.json) on merged main before freeze. No registry, draw, claim for science or protected analysis. H1a benefit remains unestablished.
+
+### 2026-12-31 · Generated terminal evidence and rank custody
+
+[Role-bound generated pair](docs/research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) passed at aa79d4c (#108). Both pair namespaces consumed permanently. Engineering 2179/7200 s, 5021 s left. Science 0/108000 s. D4 HOLD. No scientific draw, freeze or execution. The transaction fixture binds 360 supplied ordinal positions to a protocol and population, persists the complete ordered registry and requires a detached closure digest. No entropy provider. Next reconcile final host, adapted row and source pins and verify study-scale closure before D4 review. Keep pre-draw commitment and post-draw external registry commitment separate.
