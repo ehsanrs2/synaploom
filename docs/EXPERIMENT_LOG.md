@@ -612,3 +612,7 @@ The 486 generated telemetry rows from 318d090 passed replay against a synthetic 
 ## 2026-12-31 · D1-A generated role-bound pair
 
 [Two generated services and terminal replay](research/m13b_external_baselines/D1A_RTX3060_ENGINEERING_V1.md) passed on aa79d4c. Charged 193 s. At 150 percent stress the updated scenario leaves 3084.280 s. The 170 percent scenario blocks 67 starts. No scientific draws or H1a inference.
+
+## 2026-12-31 · B01 cached interference
+
+[Deterministic development probe](research/B01_CACHED_SIGNAL.md) with eight dependent rotations. Both minimum-score policies ended at .75 old within-head and .0625 old joint accuracy with matched incoming learning. No sampling inference or D1-A outcomes.
