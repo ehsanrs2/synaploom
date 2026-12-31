@@ -458,7 +458,7 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
                   launcher_sha256=probe.host._sha(probe.SCRIPT.read_bytes()),
                   cleanup_commit_margin_ms=10000, close_reserve_ms=10000,
                   pins=dict(source_inventory_sha256=probe.path._digest(probe.path.source_inventory()),
-                            original_row_manifest_sha256="b"*64,
+                            original_row_manifest_sha256=probe.REVIEWED_WITNESS,
                             feature_sha256=worker.H1A2_FEATURE_SHA256,
                             fixed_mask_sha256=worker.REVIEWED_MASK_CANDIDATE,
                             admitted_row_manifest_sha256=worker.REVIEWED_ROW_CANDIDATE))
@@ -467,6 +467,8 @@ def test_study_registry_adapter_uses_detached_pins_without_dispatch(probe, monke
     assert len(probe.io._canonical(manifest)) < 65536
     assert manifest["registry_sha256"] == frozen["registry_sha256"]
     assert manifest["slots_sha256"] == probe.digest(slots)
+    with pytest.raises(ValueError, match="identity mismatch"):
+        probe._bind_study(dict(frozen, pins=dict(frozen["pins"], original_row_manifest_sha256="b"*64)))
     for field in ("guard_sha256", "launcher_sha256", "device_uuid", "registry_sha256"):
         with pytest.raises(ValueError):
             probe._bind_study(dict(frozen, **{field: "c"*64}))
